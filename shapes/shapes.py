@@ -138,8 +138,8 @@ class Shapes(gym.Env):
         self.free = np.ones((H, W), bool)  # all free for now; a map matrix would set walls here
 
         # names and feature encoding: code[p, f] = value, decode[value] = (p, f)
-        self.prop_names = [BASE_PROPS[p] if p < 3 else f"property_{p + 1}" for p in range(m)]
-        self.feat_names = [[BASE_FEATS[p][f] if p < 3 and f < 4 else f"feature_{p + 1}_{f + 1}"
+        self.prop_names = [BASE_PROPS[p] if p < 3 else f"prt_{p + 1}" for p in range(m)]
+        self.feat_names = [[BASE_FEATS[p][f] if p < 3 and f < 4 else f"ftr_{p + 1}_{f + 1}"
                             for f in range(k)] for p in range(m)]
         rng = np.random.default_rng(feature_base)
         perms = [rng.permutation(k) if feature_base else np.arange(k) for _ in range(m)]
