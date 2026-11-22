@@ -1,0 +1,40 @@
+# project
+deprecated/
+
+# python
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+
+# environments / secrets
+.env
+.venv/
+venv/
+env/
+
+# editors / os
+.vscode/
+.idea/
+*.swp
+.DS_Store
+.claude/settings.local.json
+
+# experiment outputs
+runs/
+wandb/
+outputs/
+logs/
+videos/
+checkpoints/
+*.ckpt
+*.pt
