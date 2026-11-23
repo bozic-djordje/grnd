@@ -8,7 +8,7 @@ def latin_square(k_min, k_max):
     return k_min + (i[:, None] + i[None, :]) % n
 
 
-def sperner_system_add_k(sperner_kps:list[list[set]], k:int) -> list[list[dict]]:
+def extend_sperner_system(sperner_kps:list[list[set]], k:int) -> list[list[dict]]:
     """ Extending Sperner k-partition system on n-k elements into 
         a system of n elements (Theorem 6.1 (Li & Meagher 2013))
     Args:
@@ -26,7 +26,7 @@ def sperner_system_add_k(sperner_kps:list[list[set]], k:int) -> list[list[dict]]
     return  [[clss | {int(x)} for clss, x in zip(p, row)] for p in sperner_kps for row in lat_k]
 
 
-def sperner_system(m:int, k:int) -> list[list[dict]]:
+def make_sperner_system(m:int, k:int) -> list[list[dict]]:
     """Sperner k-partition system creation (Definition 2.12, Example A.4)    
     Args:
         m (int): Number of k-partitions
@@ -39,7 +39,7 @@ def sperner_system(m:int, k:int) -> list[list[dict]]:
     
     sperner_kps = []
     while len(sperner_kps) < m:
-        sperner_kps: list[list[dict]] = sperner_system_add_k(sperner_kps=sperner_kps, k=k)
+        sperner_kps: list[list[dict]] = extend_sperner_system(sperner_kps=sperner_kps, k=k)
     return sperner_kps[0:m]
 
 
@@ -51,7 +51,7 @@ def assign_sperner_codes(sperner_kps:list[list[set]], properties:list[list]) -> 
     return feature_dict
 
 
-def sufficient_set(properties:list[list]) -> list[list]:
+def make_sufficient_set(properties:list[list]) -> list[list]:
     """Creates the sufficient dataset from a list of properties 
         and their features (Definition 2.13)
     Args:
@@ -61,7 +61,7 @@ def sufficient_set(properties:list[list]) -> list[list]:
     """
     m = len(properties)
     k = len(properties[0])
-    sperner_kps = sperner_system(m=m, k=k)
+    sperner_kps = make_sperner_system(m=m, k=k)
 
     feature_dict = assign_sperner_codes(sperner_kps=sperner_kps, properties=properties)
     
@@ -77,9 +77,9 @@ def sufficient_set(properties:list[list]) -> list[list]:
 
     
 if __name__ == '__main__':
-    a = sperner_system(m=10000, k=3)
+    a = make_sperner_system(m=10000, k=3)
     properties = [["small", "medium", "big", "huge"],
                   ["red", "green", "blue", "yellow"],
                   ["square", "triangle", "circle", "diamond"]]
-    referents = sufficient_set(properties=properties)
+    referents = make_sufficient_set(properties=properties)
     print(referents)
