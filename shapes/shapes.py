@@ -1,14 +1,18 @@
 """Shapes: gridworld whose referents are described by properties (factored state space).
 
+Terminology: a *feature* is the int the agent observes (a feature encoding); a *feature name*
+is a word (red, square, ...). The agent only sees features; names live here for experiment code.
+
 State s (int64, length D*n_refs + 2, with D = m + 1):
-    s[D*e + p]   feature value of property p of referent e   (p < m)
+    s[D*e + p]   feature of property p of referent e   (p < m)
     s[D*e + m]   loc of referent e, flat r*W + c
     s[AG]        agent loc (flat), AG = D*n_refs
     s[PK]        picked: 1 iff the agent currently holds a referent, PK = AG + 1
-Feature f of property p is encoded as  p*k + perm_p[f] + feature_base*m*k.
-feature_base 0 -> perm_p = identity. Distinct bases give disjoint values (isomorphic envs).
+The f-th feature name of property p is encoded as  p*k + perm_p[f] + feature_base*m*k.
+feature_base 0 -> perm_p = identity. Distinct bases give disjoint features (isomorphic envs).
 """
 import time
+from functools import partial
 
 import gymnasium as gym
 import numpy as np
@@ -33,6 +37,16 @@ AGENT_FACE, AGENT_EDGE, AGENT_TINT = "#777777", "#000000", "#e8e8e8"
 GRID_LINE, GRID_FRAME, WALL = "#d9d9d9", "#2a2a2a", "#555555"
 LW = 0.022                                            # outline width, cell units
 GLYPHS = "■▲●◆"
+
+
+def c_goto(s, e, D, m, AG, PK):
+    """Satisfaction condition go-to: referent e is at the agent's location."""
+    return bool(s[D * e + m] == s[AG])
+
+
+def c_pickup(s, e, D, m, AG, PK):
+    """Satisfaction condition pick-up: go-to holds and the agent is holding (that) referent."""
+    return c_goto(s, e, D, m, AG, PK) and bool(s[PK] == 1)
 
 
 def _hex2rgb(h):
@@ -60,8 +74,8 @@ def _referent_prims(x, y, r, shape=None, colour=None, target=False, lw=LW):
         arm, half, pts = 0.36 * r, 0.05 * r, []
         for k in range(6):
             th = np.pi / 2 + k * np.pi / 3
-            u, nrm, mid = np.array([np.cos(th), np.sin(th)]), np.array([-np.sin(th), np.cos(th)]), th - np.pi / 6
-            pts += [2 * half * np.array([np.cos(mid), np.sin(mid)]), arm * u - half * nrm, arm * u + half * nrm]
+            arm_dir, nrm, mid = np.array([np.cos(th), np.sin(th)]), np.array([-np.sin(th), np.cos(th)]), th - np.pi / 6
+            pts += [2 * half * np.array([np.cos(mid), np.sin(mid)]), arm * arm_dir - half * nrm, arm * arm_dir + half * nrm]
         prims.append({"pts": np.array(pts) * [1, -1] + [x, y], "face": AGENT_FACE, "edge": AGENT_EDGE,
                       "lw": 0.7 * lw})
     return prims
@@ -135,57 +149,67 @@ class Shapes(gym.Env):
         self.n_refs, self.start, self.feature_base = len(self.locs), tuple(start), feature_base
         self.max_steps, self.on_success = max_steps, on_success
         self.render_mode, self.render_port, self.viewer = render_mode, render_port, None
+        self.outer = self  # env whose meta()/frame() the viewer shows; a wrapper sets itself here
         self.free = np.ones((H, W), bool)  # all free for now; a map matrix would set walls here
 
-        # names and feature encoding: code[p, f] = value, decode[value] = (p, f)
+        # feature names (words) and features: code[p, f] = feature of the f-th name of property p
         self.prop_names = [BASE_PROPS[p] if p < 3 else f"prt_{p + 1}" for p in range(m)]
         self.feat_names = [[BASE_FEATS[p][f] if p < 3 and f < 4 else f"ftr_{p + 1}_{f + 1}"
-                            for f in range(k)] for p in range(m)]
+                            for f in range(k)] for p in range(m)]           # Y_i per property
         rng = np.random.default_rng(feature_base)
         perms = [rng.permutation(k) if feature_base else np.arange(k) for _ in range(m)]
         self.code = np.array([[feature_base * m * k + p * k + perms[p][f] for f in range(k)]
                               for p in range(m)], np.int64)
         self.decode = {int(self.code[p, f]): (p, f) for p in range(m) for f in range(k)}
-        self.name2val = {self.feat_names[p][f]: int(self.code[p, f])
-                         for p in range(m) for f in range(k)}
+        self.properties = self.code.tolist()  # features of each property, in feature-name order
+        self.vocab = [w for names in self.feat_names for w in names]       # vocabulary V
+        self.meaning = {self.feat_names[p][f]: int(self.code[p, f])         # semantic map mu
+                        for p in range(m) for f in range(k)}
         self.encoding = {self.prop_names[p]: {self.feat_names[p][f]: int(self.code[p, f])
                                               for f in range(k)} for p in range(m)}
 
-        # factor structure (paper Defs 1-2): type label and referent index (-1 = bottom) per dim
+        # factor structure (paper Defs 1-2). Factors X_j are the state dims j.
         self.D = m + 1
         self.AG, self.PK = self.D * self.n_refs, self.D * self.n_refs + 1
         self.T_LOC, self.T_PICK = m, m + 1
         self.type_names = self.prop_names + ["loc", "picked"]
-        self.TYPE = np.array(list(range(self.D)) * self.n_refs + [self.T_LOC, self.T_PICK])
-        self.REF = np.array([e for e in range(self.n_refs) for _ in range(self.D)] + [-1, -1])
-        self.properties = [t for t in range(m + 2) if (self.REF[self.TYPE == t] >= 0).all()]
+        self.I = list(range(m + 2))                    # factor type labels: properties 0..m-1, loc, picked
+        self.E = list(range(self.n_refs))              # referent indices (paper's 1..n, 0-based here)
+        self.TYPE = np.array(list(range(self.D)) * self.n_refs + [self.T_LOC, self.T_PICK])  # j -> type label
+        self.REF = np.array([e for e in self.E for _ in range(self.D)] + [-1, -1])  # ref tabulated, -1 = bottom
+        self.I_ref = [i for i in self.I if (self.REF[self.TYPE == i] >= 0).all()]  # property labels
 
         lo = [feature_base * m * k + p * k for p in range(m)] + [0]
         self.observation_space = spaces.MultiDiscrete(
             np.array(([k] * m + [H * W]) * self.n_refs + [H * W, 2]),
             start=np.array(lo * self.n_refs + [0, 0]), dtype=np.int64)
         self.action_space = spaces.Discrete(len(ACTIONS))
-        self.conditions = {"go-to": self.c_goto, "pick-up": self.c_pickup}
+        # satisfaction conditions c(s, e) -> bool, bound to this layout (small and picklable)
+        layout = dict(D=self.D, m=m, AG=self.AG, PK=self.PK)
+        self.conditions = {"go-to": partial(c_goto, **layout), "pick-up": partial(c_pickup, **layout)}
+        self.c_goto, self.c_pickup = self.conditions["go-to"], self.conditions["pick-up"]
 
-    # ---- satisfaction conditions, specs, goals (paper Defs 3-6) ----
-    def c_goto(self, s, e):
-        return bool(s[self.D * e + self.m] == s[self.AG])
+    # ---- referents, specs, goals, words (paper Defs 2.2-2.6) ----
+    def ref(self, j):
+        """Referent-indexing function: factor X_j -> index of the referent it describes, None = bottom."""
+        return int(self.REF[j]) if self.REF[j] >= 0 else None
 
-    def c_pickup(self, s, e):
-        return self.c_goto(s, e) and bool(s[self.PK] == 1)
-
-    def ref_spec(self, s, e):
+    def ref_spec(self, e, s=None):
+        """spec(e) = (v_{i,e})_{i in I_ref}: the features of referent e. Properties are immutable within an
+        episode, so it is read from the current state unless s is given. (gym.Env reserves the name `spec`.)"""
+        s = self.s if s is None else s
         return tuple(int(v) for v in s[self.D * e: self.D * e + self.m])
 
     def in_goal(self, s, sigma, c):
         c = self.conditions[c] if isinstance(c, str) else c
-        return any(self.ref_spec(s, e) == tuple(sigma) and c(s, e) for e in range(self.n_refs))
+        return any(self.ref_spec(e, s) == tuple(sigma) and c(s, e) for e in self.E)
 
     def sigma(self, *feats):
-        """Property specification from feature names and/or values: env.sigma('big', 'red', 'square')."""
-        return tuple(self.name2val[v] if isinstance(v, str) else int(v) for v in feats)
+        """Property specification from feature names and/or features: env.sigma('big', 'red', 'square')."""
+        return tuple(self.meaning[v] if isinstance(v, str) else int(v) for v in feats)
 
     def feat_name(self, v):
+        """Feature -> its name (inverse of the semantic map)."""
         p, f = self.decode[int(v)]
         return self.feat_names[p][f]
 
@@ -197,7 +221,7 @@ class Shapes(gym.Env):
             self.goal = (sigma, cond)
             reward_fn = lambda s, a, s2: float(self.in_goal(s2, sigma, cond))
             success_fn = lambda s2: self.in_goal(s2, sigma, cond)
-            self.targets = [e for e in range(self.n_refs) if self.ref_spec(self.s, e) == sigma]
+            self.targets = [e for e in self.E if self.ref_spec(e) == sigma]
         self.reward_fn = reward_fn or (lambda s, a, s2: 0.0)
         self.success_fn = success_fn
 
@@ -256,12 +280,12 @@ class Shapes(gym.Env):
 
     def _info(self):
         return {"t": self.t, "goal": self.goal, "targets": list(self.targets),
-                "conds": {n: [c(self.s, e) for e in range(self.n_refs)] for n, c in self.conditions.items()}}
+                "conds": {n: [c(self.s, e) for e in self.E] for n, c in self.conditions.items()}}
 
     # ---- rendering ----
     def render_info(self, e, s=None):
         s = self.s if s is None else s
-        pf = [self.decode[v] for v in self.ref_spec(s, e)]
+        pf = [self.decode[v] for v in self.ref_spec(e, s)]
         r, c = divmod(int(s[self.D * e + self.m]), self.W)
         ri = {"e": e, "r": r, "c": c, "target": e in self.targets, "held": self._held(s) == e,
               "grey": self.m < 3 or any(p >= 3 or f >= 4 for p, f in pf)}
@@ -288,7 +312,7 @@ class Shapes(gym.Env):
         if under is not None:  # agent on a referent it doesn't hold: tint the cell, agent in the corner
             prims.append({"pts": np.array([[ac + .02, ar + .02], [ac + .98, ar + .02], [ac + .98, ar + .98],
                                            [ac + .02, ar + .98]]), "face": AGENT_TINT, "edge": None, "lw": 0})
-        for e in range(self.n_refs):
+        for e in self.E:
             if e != held:
                 prims += self._referent(e)
         if under is None:
@@ -310,13 +334,13 @@ class Shapes(gym.Env):
                     from .viewer import Viewer
                 except ImportError:
                     from viewer import Viewer
-                self.viewer = Viewer(self, port=self.render_port)
-            self.viewer.update(self.frame())
+                self.viewer = Viewer(self.outer, port=self.render_port)
+            self.viewer.update(self.outer.frame())
             time.sleep(1 / self.metadata["render_fps"])
 
     def _ansi(self):
         cells = [[" . "] * self.W for _ in range(self.H)]
-        for e in range(self.n_refs):
+        for e in self.E:
             ri = self.render_info(e)
             col = "\x1b[38;2;%d;%d;%dm" % _hex2rgb(GREY_FACE if ri["grey"] else FACE[ri["colour"]])
             body = f"{col} ●\x1b[0m" if ri["grey"] else f"{'SMBH'[ri['size']]}{col}{GLYPHS[ri['shape']]}\x1b[0m"
@@ -333,8 +357,8 @@ class Shapes(gym.Env):
             return None
         return f"{self.goal[1]} " + " ".join(self.feat_name(v) for v in self.goal[0])
 
-    def value_name(self, i, v):
-        t = self.TYPE[i]
+    def value_name(self, j, v):
+        t = self.TYPE[j]
         if t < self.m:
             return self.feat_name(v)
         return str(divmod(int(v), self.W)) if t == self.T_LOC else ("yes" if v else "no")
@@ -343,21 +367,21 @@ class Shapes(gym.Env):
         return {"H": self.H, "W": self.W, "m": self.m, "k": self.k, "n_refs": self.n_refs,
                 "feature_base": self.feature_base, "free": self.free.tolist(),
                 "types": [self.type_names[t] for t in self.TYPE], "REF": self.REF.tolist(),
-                "is_prop": [bool(t in self.properties) for t in self.TYPE],
+                "is_prop": [bool(t in self.I_ref) for t in self.TYPE],
                 "style": {"line": GRID_LINE, "frame": GRID_FRAME}}
 
     def frame(self):
         s = self.s
         return {"s": s.tolist(), "names": [self.value_name(i, v) for i, v in enumerate(s)],
                 "changed": np.flatnonzero(s != self.prev_s).tolist(),
-                "refs": [self.render_info(e) for e in range(self.n_refs)],
+                "refs": [self.render_info(e) for e in self.E],
                 "scene": [{**p, "pts": np.round(p["pts"], 4).tolist()} if "pts" in p else p
                           for p in self.scene()],
-                "specs": [" ".join(self.feat_name(v) for v in self.ref_spec(s, e)) for e in range(self.n_refs)],
-                "conds": [[self.c_goto(s, e), self.c_pickup(s, e)] for e in range(self.n_refs)],
+                "specs": [" ".join(self.feat_name(v) for v in self.ref_spec(e, s)) for e in self.E],
+                "conds": [[self.c_goto(s, e), self.c_pickup(s, e)] for e in self.E],
                 "conds_changed": [[self.c_goto(s, e) != self.c_goto(self.prev_s, e),
                                    self.c_pickup(s, e) != self.c_pickup(self.prev_s, e)]
-                                  for e in range(self.n_refs)],
+                                  for e in self.E],
                 "agent": list(divmod(int(s[self.AG]), self.W)), "held": self._held(s),
                 "t": self.t, "r": self.r, "ret": self.ret, "action": self.last_action,
                 "goal": self.goal_str(), "terminated": self.terminated, "truncated": self.truncated}
@@ -374,25 +398,12 @@ if "Shapes-v0" not in gym.registry:
 
 if __name__ == "__main__":
     import argparse
-    ap = argparse.ArgumentParser(description="Shapes. --play serves an interactive viewer on 127.0.0.1:PORT")
-    ap.add_argument("--play", action="store_true")
-    ap.add_argument("--port", type=int, default=8765)
+    ap = argparse.ArgumentParser(description="Print one Shapes state (interactive play: python shapes/viewer.py)")
     ap.add_argument("--m", type=int, default=3)
     ap.add_argument("--k", type=int, default=4)
     ap.add_argument("--feature-base", type=int, default=0)
-    ap.add_argument("--goal", choices=["go-to", "pick-up"], help="demo goal: spec of a random present referent")
     ap.add_argument("--seed", type=int, default=None)
     args = ap.parse_args()
     env = Shapes(m=args.m, k=args.k, feature_base=args.feature_base, render_mode="ansi")
-
-    def reset(seed=None):
-        env.reset(seed=seed)
-        if args.goal:
-            env.set_task(goal=(env.ref_spec(env.s, int(env.np_random.integers(env.n_refs))), args.goal))
-
-    reset(args.seed)
-    if not args.play:
-        print(env.render())
-    else:
-        from viewer import Viewer
-        Viewer(env, port=args.port, interactive=True, reset_fn=reset).wait()
+    env.reset(seed=args.seed)
+    print(env.render())

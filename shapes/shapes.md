@@ -1,0 +1,257 @@
+# Shapes
+
+Shapes is a gridworld with a factored state space, intended for studying language grounding. The agent
+navigates among referents, each described by a set of properties (size, colour, shape, and optionally
+further ones), and can go to a referent or pick it up. `MultitaskShapes` poses a sequence of goal-reaching
+tasks over this environment and provides the agent with an utterance that names the target referent.
+
+The code requires gymnasium (version 1.0 or later) and numpy.
+
+| File | Contents |
+|---|---|
+| `shapes.py` | `Shapes` env: state encoding, dynamics, satisfaction conditions, goals, rendering |
+| `multitask_shapes.py` | `MultitaskShapes` wrapper: task sequence, utterances |
+| `sampling_strategies.py` | sufficient and anchored sets from the paper (do not modify) |
+| `viewer.py` | interactive browser viewer, also used by `render_mode="human"` |
+
+## Table of Symbols
+
+`env` denotes a `Shapes` instance. Referent indices are 0-based in code (1-based in the paper).
+
+| Symbol | Code | Description |
+|---|---|---|
+| feature | int in `s` | encoding of a property value; observable by the agent |
+| feature name | str, e.g. `"red"` | word naming a feature; not observable by the agent |
+| $s$, $X_1, \dots, X_n$ | `s`, `s[j]` | state vector; factor $X_j$ = entry `s[j]` |
+| $\mathcal I$ | `env.I` | factor type labels: properties, loc, picked; names in `env.type_names` |
+| type of $X_j$ | `env.TYPE[j]` | type label per factor |
+| $\mathcal E$ | `env.E` | referent indices `[0, …, n_refs − 1]` |
+| $\mathrm{ref}$ | `env.ref(j)` | referent described by $X_j$, `None` = $\bot$; tabulated in `env.REF` (−1 = $\bot$) |
+| $\mathcal I_{\mathrm{ref}}$ | `env.I_ref` | property labels; loc and picked are not properties |
+| $\mathrm{Dom}(\mathcal X_i)$, $i \in \mathcal I_{\mathrm{ref}}$ | `env.properties[i]` | features of property $i$, in feature-name order |
+| $X_i^e(s)$ | `s[env.D*e + i]` | $i < m$: property, $i = m$: loc; agent loc `s[env.AG]` |
+| $\mathrm{spec}(e)$ | `env.ref_spec(e, s=None)` | features of referent $e$; current state by default (immutability); `spec` is reserved by gym |
+| $Y_i$ | `env.feat_names[i]` | feature names of property $i$ |
+| $\mathcal V$ | `env.vocab` | vocabulary; identical across isomorphic envs |
+| $\mu$ | `env.meaning[w]` | word → feature; inverse `env.feat_name(v)` |
+| $c(s, e)$ | `env.conditions[name]` | `"go-to"`, `"pick-up"`; picklable callables; also `env.c_goto`, `env.c_pickup` |
+| $\sigma$ | tuple of features | one feature per property; `env.sigma("big", "red", "square")` |
+| $g(\sigma, c)$ | `env.in_goal(s, sigma, c)` | some referent with spec $\sigma$ satisfies $c$ in $s$ |
+| $r_g$ | `options={"goal": (sigma, c)}` | goal-reaching reward $\mathbb 1[s' \in g]$, set at `reset` |
+| $\mathcal R$ | `options={"reward_fn": f}` | arbitrary reward `f(s, a, s')`, optional `success_fn(s')` |
+| multi-task MDP | `MultitaskShapes` | sequence of tasks (target referent, condition) |
+| $u$ | `obs["utterance"]` | target's feature names, tuple in random order (a set) |
+| sufficient set | `make_sufficient_set(env.properties)` | ordered list of referents (sets of features) |
+| anchored set | `make_anchored_set(env.properties)` | ordered list of referents |
+
+## State Space and Encoding
+
+A state is an integer vector whose entries are grouped by referent. Referent $e$ occupies the $D = m + 1$
+consecutive entries starting at index $De$: the first $m$ hold its features, one per property in the
+order size, colour, shape and any further properties, and the last holds its location. A location
+$(r, c)$ is flattened to the single integer $rW + c$. The final two entries describe no referent: entry
+$AG = D \cdot n_{\mathrm{refs}}$ holds the agent's location, and entry $PK = AG + 1$ is the picked flag,
+which equals 1 while the agent holds a referent. With the default three properties and five referents,
+the state therefore has $5 \cdot 4 + 2 = 22$ entries.
+
+Each feature name is encoded as a feature as follows. The $f$-th feature name of property $p$ (both
+counted from zero) is encoded as
+
+$$v = p\,k + \mathrm{perm}_p(f) + b\,m\,k,$$
+
+where $k$ is the number of features per property, $b$ is the `feature_base`, and $\mathrm{perm}_p$ is a
+permutation of $\{0, \dots, k-1\}$ drawn from a random generator seeded with $b$. For $b = 0$ every
+$\mathrm{perm}_p$ is the identity, so that with $m = 3$ and $k = 4$ the sizes are encoded as 0–3, the
+colours as 4–7 and the shapes as 8–11. Since every property occupies its own block of $k$ values, no two
+properties share a feature; consequently the sets $Y_i$ are disjoint, and a set of features can always be
+assigned back to its properties. The full table of encodings is `env.code[p, f]`, and `env.encoding`
+presents the same table indexed by names.
+
+Environments that share $m$ and $k$ but differ in $b$ are isomorphic. They have identical dynamics,
+rewards and feature names, but their features occupy disjoint ranges $[bmk, (b+1)mk)$ and are permuted
+within each property. An agent moved from one such environment to another therefore observes entirely new
+features while receiving the same utterances.
+
+The grid is 5 × 5 by default. The five referents are spawned at fixed cells and indexed by the row-first
+order of these cells, and the agent always starts at (0, 0). At every reset the features of each referent
+are sampled uniformly and independently, which amounts to sampling with replacement from all $k^m$
+referents, so that duplicate referents may occur. Features do not change within an episode, that is, referents are immutable. When $m > 3$ the additional properties are named `prt_4`, `prt_5`, …, and when
+$k > 4$ every property receives placeholder feature names of the form `ftr_{p}_{f}`, both indices counted
+from 1. Placeholder features have no visual form, so any referent that carries one is drawn as a grey
+circle.
+
+## Actions and Dynamics
+
+The agent has seven actions, which are shared by all tasks: 0 left, 1 right, 2 up, 3 down, 4 pickup,
+5 drop and 6 noop. A move that would leave the grid has no effect. The agent may walk over referents as
+long as it holds none. While it holds a referent, that referent's location follows the agent, and a move
+onto a cell occupied by another referent is blocked. As a result, no cell ever contains more than one
+referent, and the held referent is always the one located at the agent's position. Pickup succeeds only
+on a referent's cell when the agent holds nothing, and drop succeeds only while the agent holds a
+referent; in all other cases both actions have no effect.
+
+An episode is truncated after `max_steps` steps, 200 by default. If `on_success="terminate"`, the episode
+also terminates as soon as the task's success test holds. By default the episode continues instead, so
+that a goal-reaching reward is received on every step on which the goal holds.
+
+## Usage
+
+A single environment is created and given a goal-reaching task as follows. Both classes are also
+registered with gym, as `"Shapes-v0"` and `"MultitaskShapes-v0"`, and can be created with `gym.make`.
+
+```python
+from shapes.shapes import Shapes
+
+env = Shapes(m=3, k=4, feature_base=0)
+s, info = env.reset(seed=0, options={"goal": (("big", "red", "square"), "pick-up")})
+s, r, terminated, truncated, info = env.step(4)
+```
+
+`MultitaskShapes` selects the target referent and the condition itself, places the target in every
+layout, and adds the utterance to the observation. The agent receives the active satisfaction condition
+as a callable in `info["condition"]`, which it can evaluate on any state without being told which
+condition it is.
+
+```python
+from shapes.multitask_shapes import MultitaskShapes
+
+env = MultitaskShapes(Shapes(), strategy="sufficient", episodes_per_task=100, cond="go-to")
+obs, info = env.reset()               # obs = {"state": s, "utterance": ("red", "square", "small")}
+holds = info["condition"](obs["state"], 0)
+env.next_task()                       # the next task begins at the next reset
+```
+
+With vector environments, `AsyncVectorEnv` must be created with `shared_memory=False`, because shared
+memory silently corrupts string observations; `SyncVectorEnv` requires no change.
+
+## Viewer
+
+The viewer runs on the remote machine and serves a web page on `127.0.0.1` only; it transmits small JSON
+frames rather than images. To open it from a laptop, the port is forwarded with
+`ssh -L 8765:localhost:8765 <remote>` (VS Code Remote-SSH does this automatically), after which the URL
+printed by the script is opened in a browser. If the port is in use, the viewer chooses the next free one
+and prints it.
+
+```bash
+python shapes/viewer.py                                     # multitask: sufficient set, 10 episodes per task, go-to
+python shapes/viewer.py --strategy anchored --cond random   # anchored set, condition redrawn per task
+python shapes/viewer.py --episodes-per-task 0               # tasks change only on the t key
+python shapes/viewer.py --m 10 --k 10 --feature-base 1      # extended and re-encoded environment
+python shapes/viewer.py --env shapes --goal pick-up         # plain Shapes with a demonstration goal
+```
+
+The arrow keys move the agent, and `p`, `d`, `n`, `r` and `t` perform pickup, drop, noop, reset and a
+switch to the next task, respectively. The page shows the grid, followed by a status block with the
+step, reward, task and utterance (both as a set and as the agent observes it), and a table of both
+satisfaction conditions for every referent. The table on the right lists every factor with its type,
+referent, feature name and feature. Entries that changed on the last step are highlighted in yellow. An
+environment created with `render_mode="human"` opens the same page in view-only mode, which is useful
+during training and evaluation; rendering is then limited to `render_fps` (10) frames per second.
+
+## Reference: `Shapes`
+
+`Shapes(m=3, k=4, H=5, W=5, locs=None, start=(0, 0), feature_base=0, max_steps=200, on_success="continue", render_mode=None, render_port=8765)`
+
+`gymnasium.Env`. `locs`: spawn cells (default `DEFAULT_LOCS`); `on_success`: `"continue"` | `"terminate"`;
+`render_mode`: `None` | `"human"` | `"ansi"` | `"rgb_array"`.
+
+### Attributes
+
+| Attribute | Description |
+|---|---|
+| `m`, `k`, `H`, `W` | #properties, #features per property, grid size |
+| `locs`, `n_refs`, `start` | spawn cells (row-first), #referents, agent start cell |
+| `feature_base`, `max_steps`, `on_success` | constructor arguments |
+| `prop_names` | property names, e.g. `["size", "colour", "shape"]` |
+| `feat_names` | feature names per property ($Y_i$) |
+| `code` | `(m, k)` array: feature of the $f$-th name of property $p$ |
+| `decode` | feature → $(p, f)$ |
+| `properties` | features per property, in feature-name order ($\mathrm{Dom}(\mathcal X_i)$) |
+| `vocab` | vocabulary $\mathcal V$, ordered by property |
+| `meaning` | semantic map $\mu$: word → feature |
+| `encoding` | property name → {feature name → feature} |
+| `D`, `AG`, `PK` | entries per referent, index of agent loc, index of picked flag |
+| `T_LOC`, `T_PICK` | type labels of loc and picked |
+| `I`, `I_ref`, `type_names` | factor type labels, property labels, type names |
+| `E` | referent indices |
+| `TYPE`, `REF` | per factor: type label, referent (−1 = $\bot$) |
+| `conditions`, `c_goto`, `c_pickup` | satisfaction conditions |
+| `observation_space` | `MultiDiscrete`, exact range per factor |
+| `action_space` | `Discrete(7)` |
+| `metadata` | render modes, `render_fps` |
+| `render_mode`, `render_port`, `viewer` | render settings; viewer created on first human render |
+| `outer` | env whose `meta()` / `frame()` the viewer shows; set by wrappers |
+| `free` | `(H, W)` traversable mask; all `True` for now |
+| `s`, `prev_s` | current state, state before last step |
+| `t`, `r`, `ret`, `last_action` | step count, last reward, return, last action name |
+| `terminated`, `truncated` | outcome of last step |
+| `goal`, `targets` | goal $(\sigma, c)$ or `None`; referents matching $\sigma$ |
+| `reward_fn`, `success_fn` | current task |
+| `np_random` | random generator (gym), seeded by `reset(seed=...)` |
+
+### Methods
+
+| Method | Description |
+|---|---|
+| `ref(j)` | $\mathrm{ref}(X_j)$; `None` = $\bot$ |
+| `ref_spec(e, s=None)` | $\mathrm{spec}(e)$ from `s` or the current state |
+| `in_goal(s, sigma, c)` | $s \in g(\sigma, c)$; `c` is a name or callable |
+| `sigma(*feats)` | property specification from names and/or features |
+| `feat_name(v)` | feature → name ($\mu^{-1}$) |
+| `set_task(goal=None, reward_fn=None, success_fn=None)` | goal $(\sigma, c)$ → goal-reaching reward, success test, targets; else given functions; no args → reward 0 |
+| `reset(seed=None, options=None)` | → `(s, info)`; options `referents` (`(n_refs, m)` feature indices, encoding-independent), `goal`, `reward_fn`, `success_fn` |
+| `step(a)` | → `(s, r, terminated, truncated, info)`; info: `t`, `goal`, `targets`, `conds` |
+| `render()` | `"ansi"` → str, `"rgb_array"` → RGB array, `"human"` → updates viewer |
+| `scene()` | drawing primitives (cell units) for rgb and browser rendering |
+| `render_info(e, s=None)` | cell, target, held, and size/colour/shape indices or grey flag |
+| `meta()`, `frame()` | viewer payloads: static info, current frame |
+| `goal_str()` | goal as text, e.g. `"pick-up big red square"` |
+| `value_name(j, v)` | readable value `v` of factor $X_j$ |
+| `close()` | stops the viewer |
+| `_ref_at(s, l)`, `_held(s)` | referent at loc `l`; held referent |
+| `_info()`, `_ansi()`, `_referent(...)` | info dict; text rendering; primitives of one referent |
+
+Module-level: `c_goto(s, e, D, m, AG, PK)`, `c_pickup(...)` (unbound conditions); constants `ACTIONS`,
+`BASE_PROPS`, `BASE_FEATS`, `DEFAULT_LOCS`.
+
+## Reference: `MultitaskShapes`
+
+`MultitaskShapes(env, strategy="sufficient", episodes_per_task=100, cond="go-to", seed=None)`
+
+`gymnasium.Wrapper` around `Shapes`. `strategy`: `"sufficient"` | `"anchored"` (finite, ordered) |
+`"random"` (uniform with replacement, unbounded). `episodes_per_task`: N → switch every N episodes; `None` →
+only via `next_task()`. `cond`: fixed condition name | `"random"` (redrawn with each new referent). `seed`:
+task sequence only; layouts use the wrapped env's generator.
+`make_multitask_shapes(strategy, episodes_per_task, cond, seed, **shapes_kwargs)` builds both in one call
+(entry point of `"MultitaskShapes-v0"`).
+
+### Attributes
+
+| Attribute | Description |
+|---|---|
+| `strategy`, `episodes_per_task`, `cond_mode` | constructor arguments |
+| `rng` | task-sequence generator |
+| `referents` | finite strategy's referents in order (sets of features); `None` for `"random"` |
+| `task`, `episode_in_task` | current task index, episodes started in it |
+| `referent` | target spec $\sigma$ (one feature per property) |
+| `cond_name` | active condition name |
+| `utterance` | target's feature names (set) |
+| `agent_utterance` | same words in the order shown to the agent this episode |
+| `observation_space` | `Dict(state=<Shapes space>, utterance=Tuple(m × Text))` |
+| `env`, `unwrapped` | wrapped env, innermost `Shapes` |
+
+Ground truth (`referent`, `cond_name`, `unwrapped.targets`) is kept out of `info` on purpose, since it
+would reveal the meaning of the utterance.
+
+### Methods
+
+| Method | Description |
+|---|---|
+| `reset(seed=None, options=None)` | → `(obs, info)`; advances the task if requested (`next_task()` or option `next_task=True`) or the task's episodes are used up; places target at a random spawn cell, others random; shuffles utterance; `StopIteration` when a finite strategy is exhausted |
+| `step(a)` | → `(obs, r, terminated, truncated, info)`; obs `{"state", "utterance"}`; info `t`, `task`, `episode_in_task`, `utterance`, `condition` (callable) |
+| `next_task()` | switch at next reset; `StopIteration` if no referents left |
+| `meta()`, `frame()` | `Shapes` viewer payloads + strategy, task/episode counters, condition, utterance |
+| `_new_task()` | draws next referent and condition, builds utterance |
+| `_obs(s)`, `_info()` | observation, info dict |
+
+`python shapes/multitask_shapes.py --strategy anchored --cond random` prints a strategy's task sequence.

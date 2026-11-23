@@ -1,6 +1,8 @@
-"""Browser viewer for Shapes. Serves on 127.0.0.1 only; only small JSON state frames are sent.
+"""Browser viewer for Shapes / MultitaskShapes. Serves on 127.0.0.1 only; only small JSON frames are sent.
 
-From the laptop:  ssh -L 8765:localhost:8765 <remote>   then open http://localhost:8765
+Interactive play:  python shapes/viewer.py                 (multitask, sufficient set, 10 episodes per task)
+                   python shapes/viewer.py --env shapes    (plain Shapes)
+From the laptop:   ssh -L 8765:localhost:8765 <remote>     then open http://localhost:8765
 (VS Code Remote-SSH forwards the port automatically.)
 """
 import json
@@ -59,11 +61,18 @@ class Viewer:
 
     def act(self, a):
         with self.lock:
-            if a == "reset":
-                self.reset_fn()
-            else:
-                self.env.step(int(a))
-            self.frame = self.env.frame()
+            note = None
+            try:
+                if a == "reset":
+                    self.reset_fn()
+                elif a == "next":  # multitask only: switch task now
+                    self.env.next_task()
+                    self.reset_fn()
+                else:
+                    self.env.step(int(a))
+            except StopIteration as err:  # finite sampling strategy used up
+                note = f"strategy exhausted: {err}"
+            self.frame = {**self.env.frame(), "note": note}
 
     def wait(self):
         try:
@@ -83,7 +92,7 @@ PAGE = r"""<!doctype html>
   th { background: #f0f0f0; }
   tr.prop td { background: #f0f0f0; }
   td.ch, tr.prop td.ch { background: #ffe08a; }
-  #status { font-family: monospace; font-size: 13px; margin-top: 8px; white-space: pre; }
+  #status { font-family: monospace; font-size: 13px; margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .hint { color: #777; font-size: 12px; margin-top: 4px; }
 </style></head>
 <body>
@@ -97,7 +106,7 @@ PAGE = r"""<!doctype html>
 <div><table id="factors"></table></div>
 <script>
 const C = 72;  // px per cell; scene primitives come in cell units from env.scene()
-const KEYS = {ArrowLeft: 0, ArrowRight: 1, ArrowUp: 2, ArrowDown: 3, p: 4, d: 5, n: 6, r: "reset"};
+const KEYS = {ArrowLeft: 0, ArrowRight: 1, ArrowUp: 2, ArrowDown: 3, p: 4, d: 5, n: 6, r: "reset", t: "next"};
 const $ = id => document.getElementById(id);
 let meta = null;
 
@@ -112,12 +121,14 @@ function init() {
   const g = $("grid"), w = meta.W * C, h = meta.H * C;
   g.setAttribute("width", w); g.setAttribute("height", h);
   $("left").style.width = w + "px";
-  let t = "<tr><th>i</th><th>type</th><th>ref</th><th>feature</th><th>enc</th></tr>";
+  let t = "<tr><th>i</th><th>type</th><th>ref</th><th>name</th><th>feature</th></tr>";
   meta.types.forEach((ty, i) => t += `<tr${meta.is_prop[i] ? ' class="prop"' : ""}><td>${i}</td><td>${ty}</td>` +
                                      `<td>${meta.REF[i] < 0 ? "⊥" : meta.REF[i]}</td><td id="n${i}"></td><td id="v${i}"></td></tr>`);
   $("factors").innerHTML = t;
-  $("info").textContent = `m=${meta.m} k=${meta.k} feature_base=${meta.feature_base} · referents 0-indexed`;
-  $("keys").textContent = meta.interactive ? "keys: ← → ↑ ↓ move · p pickup · d drop · n noop · r reset"
+  $("info").textContent = `m=${meta.m} k=${meta.k} feature_base=${meta.feature_base}` +
+                          (meta.multitask ? ` · ${meta.strategy}` : "") + " · referents 0-indexed";
+  $("keys").textContent = meta.interactive ? "← → ↑ ↓ move · p pickup · d drop · n noop · r reset" +
+                                             (meta.multitask ? " · t next task" : "")
                                            : "view-only (training / eval)";
 }
 
@@ -140,8 +151,12 @@ function draw(f) {
   f.refs.forEach((ri, e) => rows += `<tr><td>${e}${ri.target ? "*" : ""}</td><td>${f.specs[e]}</td>` +
                                     cond(e, 0) + cond(e, 1) + "</tr>");
   $("conds").innerHTML = rows;
-  $("status").textContent = `t=${f.t}  r=${f.r}  return=${f.ret}  action=${f.action ?? "-"}\n` +
-    `goal=${f.goal ?? "-"}${f.terminated ? "  TERMINATED" : ""}${f.truncated ? "  TRUNCATED" : ""}`;
+  const end = (f.terminated ? "  TERMINATED" : "") + (f.truncated ? "  TRUNCATED" : "");
+  $("status").textContent = `t=${f.t}  r=${f.r}  return=${f.ret}  action=${f.action ?? "-"}${end}\n` +
+    (meta.multitask
+      ? `task ${f.task + 1}/${f.n_tasks ?? "∞"} · episode ${f.episode_in_task}/${f.episodes_per_task ?? "∞"} · ${f.cond}\n` +
+        `u = {${f.utterance.join(", ")}}\nagent sees u: (${f.agent_utterance.map(w => `'${w}'`).join(", ")})`
+      : `goal=${f.goal ?? "-"}`) + (f.note ? `\n${f.note}` : "");
 }
 
 async function loop() {
@@ -161,3 +176,36 @@ fetch("/meta").then(r => r.json()).then(m => { meta = m; init(); loop(); });
 </script>
 </body></html>
 """
+
+
+if __name__ == "__main__":
+    import argparse
+    from multitask_shapes import MultitaskShapes
+    from shapes import Shapes
+    ap = argparse.ArgumentParser(description="Interactive Shapes viewer (served on 127.0.0.1:PORT).")
+    ap.add_argument("--env", default="multitask", choices=["multitask", "shapes"])
+    ap.add_argument("--strategy", default="sufficient", choices=["sufficient", "anchored", "random"])
+    ap.add_argument("--episodes-per-task", type=int, default=10, help="0 = only switch with the t key")
+    ap.add_argument("--cond", default="go-to", help="go-to | pick-up | random")
+    ap.add_argument("--goal", choices=["go-to", "pick-up"], help="--env shapes: demo goal on a random referent")
+    ap.add_argument("--m", type=int, default=3)
+    ap.add_argument("--k", type=int, default=4)
+    ap.add_argument("--feature-base", type=int, default=0)
+    ap.add_argument("--seed", type=int, default=None)
+    ap.add_argument("--port", type=int, default=8765)
+    args = ap.parse_args()
+    shapes = Shapes(m=args.m, k=args.k, feature_base=args.feature_base)
+    if args.env == "multitask":
+        env = MultitaskShapes(shapes, args.strategy, args.episodes_per_task or None, args.cond, seed=args.seed)
+        reset = env.reset
+    else:
+        env = shapes
+
+        def reset():
+            shapes.reset()
+            if args.goal:
+                shapes.set_task(goal=(shapes.ref_spec(int(shapes.np_random.integers(shapes.n_refs))), args.goal))
+    env.reset(seed=args.seed)
+    if args.env == "shapes" and args.goal:
+        reset()
+    Viewer(env, port=args.port, interactive=True, reset_fn=reset).wait()
