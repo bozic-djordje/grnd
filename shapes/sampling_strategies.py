@@ -51,7 +51,7 @@ def assign_sperner_codes(sperner_kps:list[list[set]], properties:list[list]) -> 
     return ftr_to_clss_code
 
 
-def make_sufficient_set(properties:list[list]) -> list[list]:
+def make_sufficient_set(properties:list[list]) -> list[set]:
     """Creates the sufficient set from a list of properties 
         and their features (Definition 2.13)
     Args:
@@ -63,18 +63,18 @@ def make_sufficient_set(properties:list[list]) -> list[list]:
     k = len(properties[0])
     sperner_kps = make_sperner_system(m=m, k=k)
     
-    referents = defaultdict(list)
+    referents = defaultdict(set)
     for p_ind in range(len(sperner_kps)):
         partition = sperner_kps[p_ind]
         for clss_ind in range(len(partition)):
             clss = partition[clss_ind]
             for x in clss:
-                referents[x].append(properties[p_ind][clss_ind])
+                referents[x].add(properties[p_ind][clss_ind])
     sufficient_set = dict(sorted(referents.items()))
     return [val for val in sufficient_set.values()]
 
 
-def make_anchored_set(properties: list[list]) -> list[list]:
+def make_anchored_set(properties: list[list]) -> list[set]:
     """Creates the anchored set from a list of properties
         and their features
     Args:
@@ -90,7 +90,7 @@ def make_anchored_set(properties: list[list]) -> list[list]:
             referent = [ftr for ftr in anchor]
             referent[p_ind] = properties[p_ind][ftr_ind]
             anchored_set.append(referent)
-    return anchored_set
+    return [set(ref) for ref in anchored_set]
 
     
 if __name__ == '__main__':
@@ -99,5 +99,5 @@ if __name__ == '__main__':
                   ["red", "green", "blue", "yellow"],
                   ["square", "triangle", "circle", "diamond"]]
     referents = make_sufficient_set(properties=properties)
-    referents = make_anchored_set(properties=properties)
+    # referents = make_anchored_set(properties=properties)
     print(referents)
