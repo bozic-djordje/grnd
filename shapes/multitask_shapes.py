@@ -1,7 +1,8 @@
 """MultitaskShapes: a sequence of goal-reaching tasks over one Shapes env, with utterances.
 
 A task is (referent, satisfaction condition). Referents (sets of features) come from a sampling
-strategy: the paper's sufficient / anchored sets (sampling_strategies.py) in their order, or random.
+strategy, in order: the paper's sufficient / anchored sets / canonical sets (sampling_strategies.py). 
+export_dataset() returns the strategy's (features, words) pairs.
 Each step the agent observes the Shapes state and the utterance: the target referent's feature
 names as a tuple of strings, in a random order (re-shuffled every episode), since an utterance is a set.
 Vector envs: use AsyncVectorEnv(..., shared_memory=False); shared memory silently garbles strings.
@@ -14,26 +15,27 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
-try:
-    from .sampling_strategies import make_anchored_set, make_sufficient_set
+try:  # imported as part of the shapes package
+    from .sampling_strategies import make_anchored_set, make_sufficient_set, make_canonical_set
     from .shapes import Shapes
-except ImportError:
-    from sampling_strategies import make_anchored_set, make_sufficient_set
+except ImportError:  # run as a script (python shapes/viewer.py, python shapes/multitask_shapes.py)
+    from sampling_strategies import make_anchored_set, make_sufficient_set, make_canonical_set
     from shapes import Shapes
 
-STRATEGIES = {"sufficient": make_sufficient_set, "anchored": make_anchored_set}
+
+STRATEGIES = {"sufficient": make_sufficient_set, "anchored": make_anchored_set, "canonical": make_canonical_set}
 
 
 class MultitaskShapes(gym.Wrapper):
     def __init__(self, env, strategy="sufficient", episodes_per_task=100, cond="go-to", seed=None):
-        """strategy: 'sufficient' | 'anchored' (finite, ordered) | 'random' (unbounded, with replacement).
+        """strategy: 'sufficient' | 'anchored' | 'canonical' (all k^m referents); tasks follow its order.
         episodes_per_task: N -> next task every N episodes; None -> only when next_task() is called.
         cond: condition name held for all tasks, or 'random' (redrawn with every new referent)."""
         super().__init__(env)
         shapes = env.unwrapped
         self.strategy, self.episodes_per_task, self.cond_mode = strategy, episodes_per_task, cond
-        self.rng = np.random.default_rng(seed)  # task sequence; layouts use the env's np_random
-        self.referents = None if strategy == "random" else STRATEGIES[strategy](shapes.properties)
+        self.rng = np.random.default_rng(seed)  # random conditions; layouts use the env's np_random
+        self.referents = STRATEGIES[strategy](shapes.properties)
         chars = "".join(sorted(set("".join(shapes.vocab))))
         word = lambda: spaces.Text(max_length=max(map(len, shapes.vocab)), charset=chars)
         self.observation_space = spaces.Dict({"state": env.observation_space,
@@ -42,8 +44,8 @@ class MultitaskShapes(gym.Wrapper):
         shapes.outer = self  # human render mode shows this wrapper's meta()/frame()
 
     def next_task(self):
-        """Switch to the next task at the next reset. Raises StopIteration when a finite strategy is used up."""
-        if self.referents is not None and self.task + 1 >= len(self.referents):
+        """Switch to the next task at the next reset. Raises StopIteration when the strategy is used up."""
+        if self.task + 1 >= len(self.referents):
             raise StopIteration(f"all {len(self.referents)} {self.strategy} referents used")
         self._advance = True
 
@@ -51,8 +53,7 @@ class MultitaskShapes(gym.Wrapper):
         shapes = self.unwrapped
         self._advance, self.task, self.episode_in_task = False, self.task + 1, 0
         # sorted features == per-property order (property feature ranges are disjoint and increasing)
-        self.referent = (tuple(sorted(self.referents[self.task])) if self.referents is not None
-                         else tuple(int(self.rng.choice(p)) for p in shapes.properties))
+        self.referent = tuple(sorted(self.referents[self.task]))
         self.cond_name = str(self.rng.choice(list(shapes.conditions))) if self.cond_mode == "random" else self.cond_mode
         self.utterance = {shapes.feat_name(v) for v in self.referent}
 
@@ -80,6 +81,12 @@ class MultitaskShapes(gym.Wrapper):
         s, r, terminated, truncated, _ = self.env.step(a)
         return self._obs(s), r, terminated, truncated, self._info()
 
+    def export_dataset(self) -> list[tuple[set, set]]:
+        """The strategy's dataset in task order: (property specification as a set of features,
+        utterance as a set of words) per referent."""
+        shapes = self.unwrapped
+        return [(set(r), {shapes.feat_name(v) for v in r}) for r in self.referents]
+
     def _obs(self, s):
         return {"state": s, "utterance": self.agent_utterance}
 
@@ -90,7 +97,7 @@ class MultitaskShapes(gym.Wrapper):
     def frame(self):
         shapes = self.unwrapped
         return {**shapes.frame(), "task": self.task, "episode_in_task": self.episode_in_task,
-                "n_tasks": None if self.referents is None else len(self.referents),
+                "n_tasks": len(self.referents),
                 "episodes_per_task": self.episodes_per_task, "cond": self.cond_name,
                 "utterance": [w for w in shapes.vocab if w in self.utterance],
                 "agent_utterance": list(self.agent_utterance)}
@@ -111,11 +118,11 @@ if "MultitaskShapes-v0" not in gym.registry:
 if __name__ == "__main__":
     import argparse
     ap = argparse.ArgumentParser(description="Print the task sequence of a sampling strategy.")
-    ap.add_argument("--strategy", default="sufficient", choices=["sufficient", "anchored", "random"])
+    ap.add_argument("--strategy", default="sufficient", choices=list(STRATEGIES))
     ap.add_argument("--cond", default="go-to")
     ap.add_argument("--m", type=int, default=3)
     ap.add_argument("--k", type=int, default=4)
-    ap.add_argument("--n", type=int, default=20, help="max tasks to print (random is unbounded)")
+    ap.add_argument("--n", type=int, default=20, help="max tasks to print")
     args = ap.parse_args()
     env = make_multitask_shapes(args.strategy, episodes_per_task=1, cond=args.cond, m=args.m, k=args.k)
     for _ in range(args.n):

@@ -1,5 +1,11 @@
 from collections import defaultdict
 import numpy as np
+import itertools
+
+
+def make_canonical_set(properties: list[list]) -> list[set]:
+    """All k^m referents (one feature per property), in lexicographic feature-name order."""
+    return [set(r) for r in itertools.product(*properties)]
 
 
 def latin_square(k_min, k_max):

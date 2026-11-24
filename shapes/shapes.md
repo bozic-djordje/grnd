@@ -11,7 +11,7 @@ The code requires gymnasium (version 1.0 or later) and numpy.
 |---|---|
 | `shapes.py` | `Shapes` env: state encoding, dynamics, satisfaction conditions, goals, rendering |
 | `multitask_shapes.py` | `MultitaskShapes` wrapper: task sequence, utterances |
-| `sampling_strategies.py` | sufficient and anchored sets from the paper (do not modify) |
+| `sampling_strategies.py` | sufficient and anchored sets from the paper (do not modify); canonical set |
 | `viewer.py` | interactive browser viewer, also used by `render_mode="human"` |
 
 ## Table of Symbols
@@ -43,6 +43,8 @@ The code requires gymnasium (version 1.0 or later) and numpy.
 | $u$ | `obs["utterance"]` | target's feature names, tuple in random order (a set) |
 | sufficient set | `make_sufficient_set(env.properties)` | ordered list of referents (sets of features) |
 | anchored set | `make_anchored_set(env.properties)` | ordered list of referents |
+| canonical set | `make_canonical_set(env.properties)` | all $k^m$ referents, product order |
+| dataset | `MultitaskShapes.export_dataset()` | `[(features, words)]` of the strategy's set, both as sets |
 
 ## State Space and Encoding
 
@@ -218,20 +220,20 @@ Module-level: `c_goto(s, e, D, m, AG, PK)`, `c_pickup(...)` (unbound conditions)
 
 `MultitaskShapes(env, strategy="sufficient", episodes_per_task=100, cond="go-to", seed=None)`
 
-`gymnasium.Wrapper` around `Shapes`. `strategy`: `"sufficient"` | `"anchored"` (finite, ordered) |
-`"random"` (uniform with replacement, unbounded). `episodes_per_task`: N → switch every N episodes; `None` →
-only via `next_task()`. `cond`: fixed condition name | `"random"` (redrawn with each new referent). `seed`:
-task sequence only; layouts use the wrapped env's generator.
+`gymnasium.Wrapper` around `Shapes`. `strategy`: `"sufficient"` | `"anchored"` | `"canonical"` (all $k^m$
+referents); tasks follow the set's order. `episodes_per_task`: N → switch every N episodes; `None` → only via
+`next_task()`. `cond`: fixed condition name | `"random"` (redrawn with each new referent). `seed`: random
+conditions only; layouts use the wrapped env's generator.
 `make_multitask_shapes(strategy, episodes_per_task, cond, seed, **shapes_kwargs)` builds both in one call
-(entry point of `"MultitaskShapes-v0"`).
+(entry point of `"MultitaskShapes-v0"`). The strategies come from `sampling_strategies.py` (`make_sufficient_set`, `make_anchored_set`, `make_canonical_set`).
 
 ### Attributes
 
 | Attribute | Description |
 |---|---|
 | `strategy`, `episodes_per_task`, `cond_mode` | constructor arguments |
-| `rng` | task-sequence generator |
-| `referents` | finite strategy's referents in order (sets of features); `None` for `"random"` |
+| `rng` | generator for random conditions |
+| `referents` | the strategy's referents in task order (sets of features) |
 | `task`, `episode_in_task` | current task index, episodes started in it |
 | `referent` | target spec $\sigma$ (one feature per property) |
 | `cond_name` | active condition name |
@@ -247,9 +249,10 @@ would reveal the meaning of the utterance.
 
 | Method | Description |
 |---|---|
-| `reset(seed=None, options=None)` | → `(obs, info)`; advances the task if requested (`next_task()` or option `next_task=True`) or the task's episodes are used up; places target at a random spawn cell, others random; shuffles utterance; `StopIteration` when a finite strategy is exhausted |
+| `reset(seed=None, options=None)` | → `(obs, info)`; advances the task if requested (`next_task()` or option `next_task=True`) or the task's episodes are used up; places target at a random spawn cell, others random; shuffles utterance; `StopIteration` when the strategy is exhausted |
 | `step(a)` | → `(obs, r, terminated, truncated, info)`; obs `{"state", "utterance"}`; info `t`, `task`, `episode_in_task`, `utterance`, `condition` (callable) |
 | `next_task()` | switch at next reset; `StopIteration` if no referents left |
+| `export_dataset()` | → `list[tuple[set, set]]`: (spec features, utterance words) per referent of the strategy, in task order |
 | `meta()`, `frame()` | `Shapes` viewer payloads + strategy, task/episode counters, condition, utterance |
 | `_new_task()` | draws next referent and condition, builds utterance |
 | `_obs(s)`, `_info()` | observation, info dict |

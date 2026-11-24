@@ -184,7 +184,7 @@ if __name__ == "__main__":
     from shapes import Shapes
     ap = argparse.ArgumentParser(description="Interactive Shapes viewer (served on 127.0.0.1:PORT).")
     ap.add_argument("--env", default="multitask", choices=["multitask", "shapes"])
-    ap.add_argument("--strategy", default="sufficient", choices=["sufficient", "anchored", "random"])
+    ap.add_argument("--strategy", default="sufficient", choices=["sufficient", "anchored", "canonical"])
     ap.add_argument("--episodes-per-task", type=int, default=10, help="0 = only switch with the t key")
     ap.add_argument("--cond", default="go-to", help="go-to | pick-up | random")
     ap.add_argument("--goal", choices=["go-to", "pick-up"], help="--env shapes: demo goal on a random referent")
