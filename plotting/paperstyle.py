@@ -1,0 +1,142 @@
+"""
+paperstyle.py — figure style for the referential grounding paper.
+
+Built up incrementally from deprecated/paperstyle.py: only what the current
+experiment plots need lives here.
+
+Typical use
+-----------
+    import matplotlib.pyplot as plt
+    from plotting import paperstyle as ps
+
+    ps.use(scale=0.85)
+    fig, ax = plt.subplots(figsize=ps.FIG_1COL)
+    ax.plot(x, y)                              # colours come from the cycle
+    ps.save(fig, "plotting/figures/name.png")
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import matplotlib as mpl
+from matplotlib.ticker import Locator, LogFormatterMathtext, NullFormatter
+
+__all__ = ["use", "save", "DPI", "FIG_1COL", "PLOT_CYCLE", "colour",
+           "log2_axis"]
+
+# ============================================================================
+# 1.  Colours
+# ============================================================================
+PLOT_CYCLE = ["saddlebrown", "red", "mediumblue", "darkmagenta"]
+FRAME = "#2a2a2a"             # axes spines and ticks
+
+# ============================================================================
+# 2.  rcParams
+# ============================================================================
+DPI = 600
+FIG_1COL = (3.25, 2.45)       # ICML \columnwidth
+
+_BASE_RC = {
+    "font.family": "serif",
+    "font.serif": ["TeX Gyre Termes", "Liberation Serif", "Nimbus Roman",
+                   "Times New Roman", "DejaVu Serif"],
+    "mathtext.fontset": "stix",
+    "axes.linewidth": 0.9,
+    "axes.edgecolor": FRAME,
+    "axes.labelcolor": "#000000",
+    "axes.spines.top": True,
+    "axes.spines.right": True,
+    "axes.grid": False,
+    "axes.titlepad": 7,
+    "xtick.direction": "out", "ytick.direction": "out",
+    "xtick.major.width": 0.9, "ytick.major.width": 0.9,
+    "xtick.minor.width": 0.9, "ytick.minor.width": 0.9,
+    "xtick.color": FRAME, "ytick.color": FRAME,
+    "lines.markeredgewidth": 0.0,
+    "legend.frameon": False,
+    "figure.facecolor": "white",
+    "axes.facecolor": "white",
+    "savefig.bbox": "tight",
+    "savefig.pad_inches": 0.02,
+}
+
+
+def use(dpi: float | None = None, scale: float = 1.0):
+    """Apply the paper style.
+
+    scale  multiplies every type size and stroke width: 1.0 for full-width
+           figures, roughly 0.85 for single-column ones.
+    """
+    d = DPI if dpi is None else dpi
+    mpl.rcdefaults()
+    mpl.rcParams.update(_BASE_RC)
+    mpl.rcParams.update({
+        "font.size": 9.5 * scale,
+        "axes.titlesize": 10 * scale,
+        "legend.fontsize": 8.5 * scale,
+        "xtick.labelsize": 9.0 * scale,
+        "ytick.labelsize": 9.0 * scale,
+        "lines.linewidth": 1.2 * scale,
+        "lines.markersize": 4.6 * scale,
+        "xtick.major.size": 3.6 * scale,
+        "ytick.major.size": 3.6 * scale,
+        "xtick.minor.size": 2.0 * scale,
+        "ytick.minor.size": 2.0 * scale,
+    })
+    mpl.rcParams["axes.prop_cycle"] = mpl.cycler(color=PLOT_CYCLE)
+    mpl.rcParams["figure.dpi"] = d
+    mpl.rcParams["savefig.dpi"] = d
+    return mpl.rcParams
+
+
+def colour(i: int) -> str:
+    """Colour of the i-th series, wrapping around the palette."""
+    return PLOT_CYCLE[i % len(PLOT_CYCLE)]
+
+
+def save(fig, path, dpi: float | None = None):
+    """Save a figure at the configured resolution on a white ground."""
+    fig.savefig(path, dpi=(DPI if dpi is None else dpi), facecolor="white")
+    return path
+
+
+# ============================================================================
+# 3.  Axis conventions
+# ============================================================================
+class _Pow2Locator(Locator):
+    """Ticks at 2^e for e a multiple of `every`.  every=None picks the
+    smallest power-of-two stride that leaves at most `max_ticks` ticks, so
+    labelled ticks fall on even exponents (then multiples of 4, ...)."""
+
+    def __init__(self, every=None, max_ticks=8):
+        self.every, self.max_ticks = every, max_ticks
+
+    def __call__(self):
+        return self.tick_values(*self.axis.get_view_interval())
+
+    def tick_values(self, vmin, vmax):
+        vmin, vmax = sorted((vmin, vmax))
+        if vmax <= 0:
+            return []
+        e0 = math.ceil(math.log2(max(vmin, np.finfo(float).tiny)))
+        e1 = math.floor(math.log2(vmax))
+        every = self.every
+        if every is None:
+            every = 1
+            while (e1 // every - math.ceil(e0 / every) + 1) > self.max_ticks:
+                every *= 2
+        return [2.0 ** e for e in range(e0, e1 + 1) if e % every == 0]
+
+
+def log2_axis(ax, which="x"):
+    """Log-2 scale with a tick at every power of two.  Labels (2^n) go on
+    every power, or on every second / fourth one when they would crowd;
+    the powers in between keep a short unlabelled tick."""
+    axis = ax.xaxis if which == "x" else ax.yaxis
+    (ax.set_xscale if which == "x" else ax.set_yscale)("log", base=2)
+    axis.set_major_locator(_Pow2Locator())
+    axis.set_major_formatter(LogFormatterMathtext(base=2))
+    axis.set_minor_locator(_Pow2Locator(every=1))
+    axis.set_minor_formatter(NullFormatter())
+    return ax
