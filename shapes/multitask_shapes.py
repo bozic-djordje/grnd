@@ -87,6 +87,12 @@ class MultitaskShapes(gym.Wrapper):
         shapes = self.unwrapped
         return [(set(r), {shapes.feat_name(v) for v in r}) for r in self.referents]
 
+    def export_meaning_ground_truth(self) -> dict[str, int]:
+        """Ground-truth semantic map mu: word -> feature, for every word in the vocabulary
+        (same format as agent.intersective_agent's output)."""
+        shapes = self.unwrapped
+        return {w: shapes.meaning[w] for w in shapes.vocab}
+
     def _obs(self, s):
         return {"state": s, "utterance": self.agent_utterance}
 

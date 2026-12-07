@@ -45,6 +45,7 @@ The code requires gymnasium (version 1.0 or later) and numpy.
 | anchored set | `make_anchored_set(env.properties)` | ordered list of referents |
 | canonical set | `make_canonical_set(env.properties)` | all $k^m$ referents, product order |
 | dataset | `MultitaskShapes.export_dataset()` | `[(features, words)]` of the strategy's set, both as sets |
+| ground-truth $\mu$ | `MultitaskShapes.export_meaning_ground_truth()` | `{word: feature}` over $\mathcal V$; format of `intersective_agent` output |
 
 ## State Space and Encoding
 
@@ -253,6 +254,7 @@ would reveal the meaning of the utterance.
 | `step(a)` | → `(obs, r, terminated, truncated, info)`; obs `{"state", "utterance"}`; info `t`, `task`, `episode_in_task`, `utterance`, `condition` (callable) |
 | `next_task()` | switch at next reset; `StopIteration` if no referents left |
 | `export_dataset()` | → `list[tuple[set, set]]`: (spec features, utterance words) per referent of the strategy, in task order |
+| `export_meaning_ground_truth()` | → `dict[str, int]`: ground-truth $\mu$, word → feature, for all of `vocab` (format of `intersective_agent` output) |
 | `meta()`, `frame()` | `Shapes` viewer payloads + strategy, task/episode counters, condition, utterance |
 | `_new_task()` | draws next referent and condition, builds utterance |
 | `_obs(s)`, `_info()` | observation, info dict |
