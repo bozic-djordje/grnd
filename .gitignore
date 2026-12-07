@@ -36,5 +36,7 @@ outputs/
 logs/
 videos/
 checkpoints/
+results/
+figures/
 *.ckpt
 *.pt
