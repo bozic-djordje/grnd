@@ -9,7 +9,7 @@ def main():
     ap.add_argument("--strategy", default="sufficient", choices=["sufficient", "anchored", "canonical"])
     ap.add_argument("--ks", type=int, nargs="+", default=[4, 8, 32])
     ap.add_argument("--ms", type=int, nargs="+", default=[4, 16, 64, 256, 1024])
-    ap.add_argument("--ground", type=bool, default=True)
+    ap.add_argument("--ground", type=int, default=1)
     args = ap.parse_args()
 
     vocab_sizes = set()
@@ -36,8 +36,8 @@ def main():
             dataset_size = len(dataset)
 
             if args.ground:
-                from agent.agent import intersective_agent
-                sm = intersective_agent(dataset=dataset)
+                from agent.agent import intersective_grounding
+                sm = intersective_grounding(dataset=dataset)
                 assert(sm == env.export_meaning_ground_truth())
                 print(f"k={k:>{kw}}, m={m:>{mw}}: Grounding correct!")
             env.close()
