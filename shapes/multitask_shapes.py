@@ -87,6 +87,15 @@ class MultitaskShapes(gym.Wrapper):
         shapes = self.unwrapped
         return [(set(r), {shapes.feat_name(v) for v in r}) for r in self.referents]
 
+    # referent access (paper assumption), exposed so agents can be given env.ref / env.ref_spec directly
+    def ref(self, j):
+        """Referent-indexing function of the wrapped Shapes: factor X_j -> referent index, None = bottom."""
+        return self.unwrapped.ref(j)
+
+    def ref_spec(self, e, s=None):
+        """spec(e) of the wrapped Shapes: features of referent e in state s (default: current state)."""
+        return self.unwrapped.ref_spec(e, s)
+
     def export_meaning_ground_truth(self) -> dict[str, int]:
         """Ground-truth semantic map mu: word -> feature, for every word in the vocabulary
         (same format as agent.intersective_agent's output)."""

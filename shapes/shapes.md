@@ -253,6 +253,7 @@ would reveal the meaning of the utterance.
 | `reset(seed=None, options=None)` | → `(obs, info)`; advances the task if requested (`next_task()` or option `next_task=True`) or the task's episodes are used up; places target at a random spawn cell, others random; shuffles utterance; `StopIteration` when the strategy is exhausted |
 | `step(a)` | → `(obs, r, terminated, truncated, info)`; obs `{"state", "utterance"}`; info `t`, `task`, `episode_in_task`, `utterance`, `condition` (callable) |
 | `next_task()` | switch at next reset; `StopIteration` if no referents left |
+| `ref(j)`, `ref_spec(e, s=None)` | pass-throughs to `Shapes.ref` / `Shapes.ref_spec`, so agents can take `env.ref`, `env.ref_spec` |
 | `export_dataset()` | → `list[tuple[set, set]]`: (spec features, utterance words) per referent of the strategy, in task order |
 | `export_meaning_ground_truth()` | → `dict[str, int]`: ground-truth $\mu$, word → feature, for all of `vocab` (format of `intersective_agent` output) |
 | `meta()`, `frame()` | `Shapes` viewer payloads + strategy, task/episode counters, condition, utterance |
