@@ -16,14 +16,16 @@ Typical use
 """
 from __future__ import annotations
 
+import functools
 import math
 
 import numpy as np
 import matplotlib as mpl
-from matplotlib.ticker import Locator, LogFormatterMathtext, NullFormatter
+from matplotlib.ticker import (Locator, LogFormatterMathtext, MultipleLocator,
+                               NullFormatter)
 
 __all__ = ["use", "save", "DPI", "FIG_1COL", "PLOT_CYCLE", "colour",
-           "log2_axis"]
+           "step_axis", "log2_axis"]
 
 # ============================================================================
 # 1.  Colours
@@ -42,7 +44,7 @@ _BASE_RC = {
     "font.serif": ["TeX Gyre Termes", "Liberation Serif", "Nimbus Roman",
                    "Times New Roman", "DejaVu Serif"],
     "mathtext.fontset": "stix",
-    "axes.linewidth": 0.9,
+    "axes.linewidth": 0.6,
     "axes.edgecolor": FRAME,
     "axes.labelcolor": "#000000",
     "axes.spines.top": True,
@@ -50,8 +52,8 @@ _BASE_RC = {
     "axes.grid": False,
     "axes.titlepad": 7,
     "xtick.direction": "out", "ytick.direction": "out",
-    "xtick.major.width": 0.9, "ytick.major.width": 0.9,
-    "xtick.minor.width": 0.9, "ytick.minor.width": 0.9,
+    "xtick.major.width": 0.6, "ytick.major.width": 0.6,
+    "xtick.minor.width": 0.6, "ytick.minor.width": 0.6,
     "xtick.color": FRAME, "ytick.color": FRAME,
     "lines.markeredgewidth": 0.0,
     "legend.frameon": False,
@@ -77,8 +79,8 @@ def use(dpi: float | None = None, scale: float = 1.0):
         "legend.fontsize": 8.5 * scale,
         "xtick.labelsize": 9.0 * scale,
         "ytick.labelsize": 9.0 * scale,
-        "lines.linewidth": 1.2 * scale,
-        "lines.markersize": 4.6 * scale,
+        "lines.linewidth": 1.0 * scale,
+        "lines.markersize": 3.2 * scale,
         "xtick.major.size": 3.6 * scale,
         "ytick.major.size": 3.6 * scale,
         "xtick.minor.size": 2.0 * scale,
@@ -127,6 +129,21 @@ class _Pow2Locator(Locator):
             while (e1 // every - math.ceil(e0 / every) + 1) > self.max_ticks:
                 every *= 2
         return [2.0 ** e for e in range(e0, e1 + 1) if e % every == 0]
+
+
+def step_axis(ax, values, which="x", max_ticks=8):
+    """Linear axis for values sampled on a regular grid: a short tick at every
+    sampled value, and a label on every n-th one counted from the first, with
+    n the smallest that leaves at most `max_ticks` labels."""
+    vals = sorted({int(v) for v in values})
+    step = functools.reduce(math.gcd, (b - a for a, b in zip(vals, vals[1:])), 0) or 1
+    n = 1
+    while (vals[-1] - vals[0]) // (step * n) + 1 > max_ticks:
+        n += 1
+    axis = ax.xaxis if which == "x" else ax.yaxis
+    axis.set_major_locator(MultipleLocator(step * n, offset=vals[0] % (step * n)))
+    axis.set_minor_locator(MultipleLocator(step, offset=vals[0] % step))
+    return ax
 
 
 def log2_axis(ax, which="x"):
