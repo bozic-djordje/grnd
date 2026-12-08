@@ -1,0 +1,51 @@
+"""Average stopping time (episodes per referent) against vocabulary size,
+one line per kappa.  Each dot is an evaluated point; lines join them.
+
+    python -m plotting.referent_recovery_eps                  # newest results file
+    python -m plotting.referent_recovery_eps --file NAME.json
+"""
+import argparse
+
+import matplotlib.pyplot as plt
+
+from plotting import paperstyle as ps
+from plotting.result_loader import load, FIGURES_DIR
+
+EXPERIMENT_NAME = "referent_recovery_stopping_time"
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--file", default=None, help=f"results file in experiments/results/{EXPERIMENT_NAME}/")
+    args = ap.parse_args()
+
+    # {kappa: [(vocab_size, avg_stopping_time, total_episodes), ...]}
+    table, path = load(EXPERIMENT_NAME, args.file)
+    print(f"Plotting {path}")
+    lines = {kappa: sorted((p[0], p[1]) for p in pts) for kappa, pts in table.items()}
+
+    # every line starts at the smallest vocabulary size that all kappas share
+    shared = set.intersection(*({v for v, _ in pts} for pts in lines.values()))
+    if not shared:
+        raise ValueError(f"no vocabulary size is shared by all kappas in {path.name}")
+    start = min(shared)
+    lines = {kappa: [(v, s) for v, s in pts if v >= start] for kappa, pts in lines.items()}
+
+    ps.use(scale=0.85)
+    fig, ax = plt.subplots(figsize=ps.FIG_1COL)
+    for i, kappa in enumerate(sorted(lines, key=int)):
+        x, y = zip(*lines[kappa])
+        ax.plot(x, y, marker="o", color=ps.colour(i), label=rf"$\kappa = {kappa}$")
+    ps.step_axis(ax, [v for pts in lines.values() for v, _ in pts], "x")
+    ax.set_xlabel("vocabulary size")
+    ax.set_ylabel("episodes")
+    ax.legend(loc="upper right")
+
+    FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+    out_path = FIGURES_DIR / f"{EXPERIMENT_NAME}.png"
+    ps.save(fig, out_path)
+    print(f"Saved {out_path}")
+
+
+if __name__ == "__main__":
+    main()
