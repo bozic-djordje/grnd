@@ -35,6 +35,7 @@ The code requires gymnasium (version 1.0 or later) and numpy.
 | $\mathcal V$ | `env.vocab` | vocabulary; identical across isomorphic envs |
 | $\mu$ | `env.meaning[w]` | word → feature; inverse `env.feat_name(v)` |
 | $c(s, e)$ | `env.conditions[name]` | `"go-to"`, `"pick-up"`; picklable callables; also `env.c_goto`, `env.c_pickup` |
+| condition id | `obs["condition"]` | `MultitaskShapes`, `cond_access="id"`: the condition's name, e.g. `"go-to"` |
 | $\sigma$ | tuple of features | one feature per property; `env.sigma("big", "red", "square")` |
 | $g(\sigma, c)$ | `env.in_goal(s, sigma, c)` | some referent with spec $\sigma$ satisfies $c$ in $s$ |
 | $r_g$ | `options={"goal": (sigma, c)}` | goal-reaching reward $\mathbb 1[s' \in g]$, set at `reset` |
@@ -111,17 +112,23 @@ s, r, terminated, truncated, info = env.step(4)
 ```
 
 `MultitaskShapes` selects the target referent and the condition itself, places the target in every
-layout, and adds the utterance to the observation. The agent receives the active satisfaction condition
-as a callable in `info["condition"]`, which it can evaluate on any state without being told which
-condition it is.
+layout, and adds the utterance to the observation. By default (`cond_access="id"`), the agent also
+observes the name of the active satisfaction condition, such as `"go-to"`, which serves as its unique
+identifier, but it cannot evaluate the condition. With `cond_access="callable"`, the name is withheld,
+and the agent instead receives the active condition as a callable in `info["condition"]`, which it can
+evaluate on any state without being told which condition it is. The state is the `Shapes` state in
+both modes.
 
 ```python
 from shapes.multitask_shapes import MultitaskShapes
 
 env = MultitaskShapes(Shapes(), strategy="sufficient", episodes_per_task=100, cond="go-to")
-obs, info = env.reset()               # obs = {"state": s, "utterance": ("red", "square", "small")}
+obs, info = env.reset()   # obs = {"state": s, "utterance": ("red", "square", "small"), "condition": "go-to"}
+env.next_task()           # the next task begins at the next reset
+
+env = MultitaskShapes(Shapes(), cond_access="callable")
+obs, info = env.reset()
 holds = info["condition"](obs["state"], 0)
-env.next_task()                       # the next task begins at the next reset
 ```
 
 With vector environments, `AsyncVectorEnv` must be created with `shared_memory=False`, because shared
@@ -145,8 +152,8 @@ python shapes/viewer.py --env shapes --goal pick-up         # plain Shapes with 
 
 The arrow keys move the agent, and `p`, `d`, `n`, `r` and `t` perform pickup, drop, noop, reset and a
 switch to the next task, respectively. The page shows the grid, followed by a status block with the
-step, reward, task and utterance (both as a set and as the agent observes it), and a table of both
-satisfaction conditions for every referent. The table on the right lists every factor with its type,
+step, reward, task, utterance (both as a set and as the agent observes it) and the condition as the
+agent observes it, and a table of both satisfaction conditions for every referent. The table on the right lists every factor with its type,
 referent, feature name and feature. Entries that changed on the last step are highlighted in yellow. An
 environment created with `render_mode="human"` opens the same page in view-only mode, which is useful
 during training and evaluation; rendering is then limited to `render_fps` (10) frames per second.
@@ -219,20 +226,21 @@ Module-level: `c_goto(s, e, D, m, AG, PK)`, `c_pickup(...)` (unbound conditions)
 
 ## Reference: `MultitaskShapes`
 
-`MultitaskShapes(env, strategy="sufficient", episodes_per_task=100, cond="go-to", seed=None)`
+`MultitaskShapes(env, strategy="sufficient", episodes_per_task=100, cond="go-to", cond_access="id", seed=None)`
 
 `gymnasium.Wrapper` around `Shapes`. `strategy`: `"sufficient"` | `"anchored"` | `"canonical"` (all $k^m$
 referents); tasks follow the set's order. `episodes_per_task`: N → switch every N episodes; `None` → only via
-`next_task()`. `cond`: fixed condition name | `"random"` (redrawn with each new referent). `seed`: random
-conditions only; layouts use the wrapped env's generator.
-`make_multitask_shapes(strategy, episodes_per_task, cond, seed, **shapes_kwargs)` builds both in one call
+`next_task()`. `cond`: fixed condition name | `"random"` (redrawn with each new referent). `cond_access`:
+`"id"` → condition name (unique id) observed as a string in `obs["condition"]`, not invokable |
+`"callable"` → no `obs["condition"]`, callable in `info["condition"]`. `seed`: random conditions only; layouts use the wrapped env's generator.
+`make_multitask_shapes(strategy, episodes_per_task, cond, cond_access, seed, **shapes_kwargs)` builds both in one call
 (entry point of `"MultitaskShapes-v0"`). The strategies come from `sampling_strategies.py` (`make_sufficient_set`, `make_anchored_set`, `make_canonical_set`).
 
 ### Attributes
 
 | Attribute | Description |
 |---|---|
-| `strategy`, `episodes_per_task`, `cond_mode` | constructor arguments |
+| `strategy`, `episodes_per_task`, `cond_mode`, `cond_access` | constructor arguments |
 | `rng` | generator for random conditions |
 | `referents` | the strategy's referents in task order (sets of features) |
 | `task`, `episode_in_task` | current task index, episodes started in it |
@@ -240,7 +248,7 @@ conditions only; layouts use the wrapped env's generator.
 | `cond_name` | active condition name |
 | `utterance` | target's feature names (set) |
 | `agent_utterance` | same words in the order shown to the agent this episode |
-| `observation_space` | `Dict(state=<Shapes space>, utterance=Tuple(m × Text))` |
+| `observation_space` | `Dict(state=<Shapes space>, utterance=Tuple(m × Text), condition=Text)`; `condition` only with `cond_access="id"` |
 | `env`, `unwrapped` | wrapped env, innermost `Shapes` |
 
 Ground truth (`referent`, `cond_name`, `unwrapped.targets`) is kept out of `info` on purpose, since it
@@ -251,12 +259,12 @@ would reveal the meaning of the utterance.
 | Method | Description |
 |---|---|
 | `reset(seed=None, options=None)` | → `(obs, info)`; advances the task if requested (`next_task()` or option `next_task=True`) or the task's episodes are used up; places target at a random spawn cell, others random; shuffles utterance; `StopIteration` when the strategy is exhausted |
-| `step(a)` | → `(obs, r, terminated, truncated, info)`; obs `{"state", "utterance"}`; info `t`, `task`, `episode_in_task`, `utterance`, `condition` (callable) |
+| `step(a)` | → `(obs, r, terminated, truncated, info)`; obs `{"state", "utterance"}` + `condition` (name) with `cond_access="id"`; info `t`, `task`, `episode_in_task`, `utterance` + `condition` (callable) with `cond_access="callable"` |
 | `next_task()` | switch at next reset; `StopIteration` if no referents left |
 | `ref(j)`, `ref_spec(e, s=None)` | pass-throughs to `Shapes.ref` / `Shapes.ref_spec`, so agents can take `env.ref`, `env.ref_spec` |
 | `export_dataset()` | → `list[tuple[set, set]]`: (spec features, utterance words) per referent of the strategy, in task order |
 | `export_meaning_ground_truth()` | → `dict[str, int]`: ground-truth $\mu$, word → feature, for all of `vocab` (format of `intersective_agent` output) |
-| `meta()`, `frame()` | `Shapes` viewer payloads + strategy, task/episode counters, condition, utterance |
+| `meta()`, `frame()` | `Shapes` viewer payloads + strategy, task/episode counters, condition (also as the agent sees it), utterance |
 | `_new_task()` | draws next referent and condition, builds utterance |
 | `_obs(s)`, `_info()` | observation, info dict |
 

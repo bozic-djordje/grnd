@@ -155,7 +155,8 @@ function draw(f) {
   $("status").textContent = `t=${f.t}  r=${f.r}  return=${f.ret}  action=${f.action ?? "-"}${end}\n` +
     (meta.multitask
       ? `task ${f.task + 1}/${f.n_tasks ?? "∞"} · episode ${f.episode_in_task}/${f.episodes_per_task ?? "∞"} · ${f.cond}\n` +
-        `u = {${f.utterance.join(", ")}}\nagent sees u: (${f.agent_utterance.map(w => `'${w}'`).join(", ")})`
+        `u = {${f.utterance.join(", ")}}\nagent sees u: (${f.agent_utterance.map(w => `'${w}'`).join(", ")})` +
+        (f.agent_cond ? `\nagent sees condition: '${f.agent_cond}'` : "")
       : `goal=${f.goal ?? "-"}`) + (f.note ? `\n${f.note}` : "");
 }
 

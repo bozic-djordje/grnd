@@ -6,10 +6,13 @@ export_dataset() returns the strategy's (features, words) pairs.
 Each step the agent observes the Shapes state and the utterance: the target referent's feature
 names as a tuple of strings, in a random order (re-shuffled every episode), since an utterance is a set.
 Vector envs: use AsyncVectorEnv(..., shared_memory=False); shared memory silently garbles strings.
-Batched, obs["utterance"][j][i] is the j-th word of env i. The active condition is handed over as a callable
-c(s, e) -> bool in info["condition"]: the agent can evaluate it but is not told which one it is.
+Batched, obs["utterance"][j][i] is the j-th word of env i. What the agent gets of the active condition:
+    cond_access="id" (default): its name, a unique id, as a string in obs["condition"] (e.g. "go-to");
+        the agent cannot invoke it.
+    cond_access="callable": a callable c(s, e) -> bool in info["condition"]; the agent can evaluate it
+        but is not told which one it is. obs has no "condition" entry.
 Ground truth (referent features, condition name, target indices) stays in attributes for
-experiment code: self.referent, self.cond_name, self.unwrapped.targets.
+experiment code: self.referent, self.cond_name, self.unwrapped.targets, self.unwrapped.conditions.
 """
 import gymnasium as gym
 import numpy as np
@@ -27,19 +30,22 @@ STRATEGIES = {"sufficient": make_sufficient_set, "anchored": make_anchored_set, 
 
 
 class MultitaskShapes(gym.Wrapper):
-    def __init__(self, env, strategy="sufficient", episodes_per_task=100, cond="go-to", seed=None):
+    def __init__(self, env, strategy="sufficient", episodes_per_task=100, cond="go-to", cond_access="id", seed=None):
         """strategy: 'sufficient' | 'anchored' | 'canonical' (all k^m referents); tasks follow its order.
         episodes_per_task: N -> next task every N episodes; None -> only when next_task() is called.
-        cond: condition name held for all tasks, or 'random' (redrawn with every new referent)."""
+        cond: condition name held for all tasks, or 'random' (redrawn with every new referent).
+        cond_access: 'id' -> condition name observed in obs['condition'] | 'callable' -> callable in info."""
         super().__init__(env)
         shapes = env.unwrapped
         self.strategy, self.episodes_per_task, self.cond_mode = strategy, episodes_per_task, cond
+        self.cond_access = cond_access
         self.rng = np.random.default_rng(seed)  # random conditions; layouts use the env's np_random
         self.referents = STRATEGIES[strategy](shapes.properties)
-        chars = "".join(sorted(set("".join(shapes.vocab))))
-        word = lambda: spaces.Text(max_length=max(map(len, shapes.vocab)), charset=chars)
-        self.observation_space = spaces.Dict({"state": env.observation_space,
-                                              "utterance": spaces.Tuple([word() for _ in range(shapes.m)])})
+        text = lambda words: spaces.Text(max_length=max(map(len, words)), charset="".join(sorted(set("".join(words)))))
+        obs = {"state": env.observation_space, "utterance": spaces.Tuple([text(shapes.vocab) for _ in range(shapes.m)])}
+        if cond_access == "id":
+            obs["condition"] = text(list(shapes.conditions))
+        self.observation_space = spaces.Dict(obs)
         self.task, self.episode_in_task, self._advance = -1, 0, True
         shapes.outer = self  # human render mode shows this wrapper's meta()/frame()
 
@@ -103,9 +109,12 @@ class MultitaskShapes(gym.Wrapper):
         return {w: shapes.meaning[w] for w in shapes.vocab}
 
     def _obs(self, s):
-        return {"state": s, "utterance": self.agent_utterance}
+        obs = {"state": s, "utterance": self.agent_utterance}
+        if self.cond_access == "id":
+            obs["condition"] = self.cond_name
+        return obs
 
-    # viewer payloads: Shapes' plus the task and the utterance (as a set and as the agent sees it)
+    # viewer payloads: Shapes' plus the task, the utterance (as a set and as the agent sees it), the condition
     def meta(self):
         return {**self.unwrapped.meta(), "multitask": True, "strategy": self.strategy}
 
@@ -114,16 +123,21 @@ class MultitaskShapes(gym.Wrapper):
         return {**shapes.frame(), "task": self.task, "episode_in_task": self.episode_in_task,
                 "n_tasks": len(self.referents),
                 "episodes_per_task": self.episodes_per_task, "cond": self.cond_name,
+                "agent_cond": self.cond_name if self.cond_access == "id" else None,
                 "utterance": [w for w in shapes.vocab if w in self.utterance],
                 "agent_utterance": list(self.agent_utterance)}
 
     def _info(self):
-        return {"t": self.unwrapped.t, "task": self.task, "episode_in_task": self.episode_in_task,
-                "utterance": set(self.utterance), "condition": self.unwrapped.conditions[self.cond_name]}
+        info = {"t": self.unwrapped.t, "task": self.task, "episode_in_task": self.episode_in_task,
+                "utterance": set(self.utterance)}
+        if self.cond_access == "callable":
+            info["condition"] = self.unwrapped.conditions[self.cond_name]
+        return info
 
 
-def make_multitask_shapes(strategy="sufficient", episodes_per_task=100, cond="go-to", seed=None, **shapes_kwargs):
-    return MultitaskShapes(Shapes(**shapes_kwargs), strategy, episodes_per_task, cond, seed)
+def make_multitask_shapes(strategy="sufficient", episodes_per_task=100, cond="go-to", cond_access="id", seed=None,
+                          **shapes_kwargs):
+    return MultitaskShapes(Shapes(**shapes_kwargs), strategy, episodes_per_task, cond, cond_access, seed)
 
 
 if "MultitaskShapes-v0" not in gym.registry:
