@@ -50,7 +50,10 @@ def main():
             eps_per_ref = []
             
             while not tasks_exhausted:
-                ref_recovered = agent.update_dataset(obs)
+                a = agent.select_action(obs=obs)
+                obs_nxt, r, terminated, _, _ = env.step(a)
+                ref_recovered = agent.update(obs, a, obs_nxt, r, terminated)
+                obs = obs_nxt
                 
                 if ref_recovered:
                     eps_per_ref.append(ref_episode)

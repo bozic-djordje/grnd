@@ -20,16 +20,19 @@ def main():
     tasks_exhausted = False
 
     while not tasks_exhausted:
-        a = agent.select_action(s=obs)
+        a = agent.select_action(obs=obs)
         
-        obs, r, terminated, truncated, info = env.step(a)
+        obs_nxt, r, terminated, truncated, _ = env.step(a)
+        agent.update(obs, a, obs_nxt, r, terminated)
+        obs = obs_nxt
+
         episode_return += r
         episode_steps += 1
 
         if terminated or truncated:
             try:
                 print(f"Episode {episode_number} finished in {episode_steps} with return {episode_return}.")
-                if episode_return > 1:
+                if episode_return >= 1:
                     print(f"Episode {episode_number}: Agent reached {obs["utterance"]} in {episode_steps} steps.")
                 else:
                     print(f"Episode {episode_number}: Agent did not reach {obs["utterance"]} in {episode_steps} steps.")
@@ -42,7 +45,7 @@ def main():
             
             except StopIteration:
                 tasks_exhausted = True
-
+        
     env.close()
 
 if __name__ == "__main__":
