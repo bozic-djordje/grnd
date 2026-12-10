@@ -12,7 +12,7 @@ EXPERIMENT_NAME = "learning_and_grounding"
 
 def greedy_return(agent, env):
     """Discounted return of one greedy episode on a fresh layout of the current task (no learning)."""
-    agent.eval_mode = True
+    agent.greedy_mode = True
     obs, _ = env.reset()
     ret, t, done = 0.0, 0, False
     while not done:
@@ -20,7 +20,7 @@ def greedy_return(agent, env):
         ret += agent.gamma ** t * r
         t += 1
         done = terminated or truncated
-    agent.eval_mode = False
+    agent.greedy_mode = False
     return ret
 
 
