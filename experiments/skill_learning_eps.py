@@ -3,7 +3,7 @@ import argparse
 import time
 from shapes.multitask_shapes import make_multitask_shapes
 from agent.agent import Agent
-from agent.utils import ExponentialScheduler
+from agent.utils import LinearScheduler
 from experiments.utils import ExperimentLogger
 
 
@@ -30,7 +30,7 @@ def main():
     ap.add_argument("--k", type=int, default=2)
     ap.add_argument("--m", type=int, default=2)
     ap.add_argument("--kappa", type=int, default=1, help="number of distractors: 1 (2x2 grid) or 3 (3x3 grid)")
-    ap.add_argument("--rate", type=float, default=0.999)
+    ap.add_argument("--rate", type=int, default=50000)
     ap.add_argument("--max-steps", type=int, default=5, help="episode length")
     ap.add_argument("--threshold", type=float, default=0.9,
                     help="fraction of max_return the mean greedy return must reach before the next task")
@@ -68,7 +68,7 @@ def main():
     env = make_multitask_shapes(strategy=args.strategy, episodes_per_task=None, seed=args.seed, m=args.m, k=args.k,
                                 H=size, W=size, start=start, locs=locs, max_steps=args.max_steps)
 
-    epsilon = ExponentialScheduler(rate=args.rate, start=0.99, end=0.0001)
+    epsilon = LinearScheduler(rate=args.rate, start=0.99, end=0.0001)
     agent = Agent(action_space=env.action_space, ref=env.ref, spec=env.ref_spec, epsilon=epsilon)
     obs, _ = env.reset(seed=args.seed)
 
