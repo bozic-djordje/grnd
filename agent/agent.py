@@ -38,7 +38,7 @@ class Agent:
         self.dataset = []
         self.grounding_map = None
         self.symmetry_aware = symmetry_aware
-        self.eval_mode = False
+        self.greedy_mode = False
 
     def _observe_referents(self, obs) -> list:
         referents = set()
@@ -124,12 +124,12 @@ class Agent:
         if s not in skill_q_table:
             skill_q_table[s] = np.zeros(self.actions.n)
         
-        if not self.eval_mode and self.rng.random() < self.epsilon.current:
+        if not self.greedy_mode and self.rng.random() < self.epsilon.current:
             action = self.rng.integers(self.actions.n)
         else:
             action = self._random_argmax(a_vals=skill_q_table[s])
 
-        if not self.eval_mode:
+        if not self.greedy_mode:
             self.epsilon.step()
         return action
 
