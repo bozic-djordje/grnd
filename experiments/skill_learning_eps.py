@@ -1,8 +1,9 @@
 import numpy as np
 import argparse
 import time
+from gymnasium import spaces
 from shapes.multitask_shapes import make_multitask_shapes
-from agent.agent import Agent
+from agent.agent import MultiTaskAgent
 from agent.utils import LinearScheduler
 from experiments.utils import ExperimentLogger
 
@@ -27,6 +28,7 @@ def greedy_return(agent, env):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--strategy", default="sufficient", choices=["sufficient", "anchored", "canonical"])
+    ap.add_argument("--agent", default="tabular", choices=["tabular", "dqn"])
     ap.add_argument("--k", type=int, default=2)
     ap.add_argument("--m", type=int, default=2)
     ap.add_argument("--kappa", type=int, default=1, help="number of distractors: 1 (2x2 grid) or 3 (3x3 grid)")
@@ -54,14 +56,15 @@ def main():
         raise ValueError(f"kappa={args.kappa}: the total number of referents must be either 2 or 4, "
                          f"so kappa must be set to 1 or 3")
 
-    run_name = (f"{args.strategy}_k_{args.k}_kappa_{args.kappa}_m{args.m}_rate_{args.rate}"
+    run_name = (f"{args.agent}_{args.strategy}_k_{args.k}_kappa_{args.kappa}_m{args.m}_rate_{args.rate}"
                 f"_{time.time_ns() // 1_000_000}")
     logger = ExperimentLogger(EXPERIMENT_NAME, run_name, args)
 
     experiment_record = {
         "kappa": args.kappa,
         "m": args.m,
-        "k": args.k
+        "k": args.k,
+        "agent": args.agent
     }
     vocab_size = args.m * args.k
 
@@ -69,13 +72,24 @@ def main():
                                 H=size, W=size, start=start, locs=locs, max_steps=args.max_steps)
 
     epsilon = LinearScheduler(rate=args.rate, start=0.99, end=0.0001)
-    agent = Agent(action_space=env.action_space, ref=env.ref, spec=env.ref_spec, epsilon=epsilon)
+    # dqn: the network's input is the one-hot encoded state and its output one Q-value per action; in between,
+    # one hidden layer as wide as the input. The tabular agent ignores observation_space and hidden_sizes.
+    hidden_sizes = (spaces.flatdim(env.observation_space["state"]),)
+    agent = MultiTaskAgent(action_space=env.action_space, ref=env.ref, spec=env.ref_spec, epsilon=epsilon,
+                           skill_type=args.agent, observation_space=env.observation_space, hidden_sizes=hidden_sizes)
     obs, _ = env.reset(seed=args.seed)
 
     # The target is dist actions away, so the best episode gets r=0 on the first dist - 1 steps and r=1 on every step after
     max_return = sum(agent.gamma ** t for t in range(dist - 1, args.max_steps))
+    # dqn: the first batch_size steps of a task only fill the skill's first batch, so the episodes they span are warm-up
+    # and are not counted towards learning the task. The tabular agent learns from its first step: no warm-up.
+    task_step = 0
+    # episodes of the current task that count towards learning it, and of every learned task
     task_episode = 0
     task_episodes = []
+    # warm-up episodes of the current task, and of every learned task
+    task_warmup = 0
+    warmup_episodes = []
     # greedy returns after each episode of the current task
     eval_returns = []
     # eval_returns of every learned task
@@ -92,29 +106,40 @@ def main():
         u = frozenset(obs["utterance"])
         a = agent.select_action(obs=obs)
         obs_nxt, r, terminated, truncated, info = env.step(a)
+        task_step += 1
 
         ref_recovered = agent.update(obs, a, obs_nxt, r, terminated)
         obs = obs_nxt
 
         if ref_recovered and u not in recovery_done:
             recovery_done.add(u)
-            eps_per_ref.append(task_episode + 1) 
-     
-        if truncated:
-            task_episode += 1
-            eval_returns.append(greedy_return(agent, env))
+            # grounding does not depend on the learner, so it counts every episode, warm-up included
+            eps_per_ref.append(task_warmup + task_episode + 1)
 
-            logger.scalar(f"eval_return/task_{env.task}", eval_returns[-1], task_episode)
+        if truncated:
+            warmup_steps = agent.skill_library[obs["condition"]][u].batch_size if args.agent == "dqn" else 0
+            # info["t"] is this episode's length, so task_step - info["t"] steps of the task came before it
+            if task_step - info["t"] < warmup_steps:
+                task_warmup += 1
+            else:
+                task_episode += 1
+                eval_returns.append(greedy_return(agent, env))
+                logger.scalar(f"eval_return/task_{env.task}", eval_returns[-1], task_episode)
+
             skill_learned = (len(eval_returns) >= args.window
                              and np.mean(eval_returns[-args.window:]) >= args.threshold * max_return
                              and u in recovery_done)
             try:
                 if skill_learned:
-                    print(f"Task {env.task} learned in {task_episode} episodes.")
+                    print(f"Task {env.task} learned in {task_episode} episodes"
+                          + (f", after {task_warmup} warm-up episodes." if task_warmup else "."))
                     eps_per_skill.append(task_episode)
                     eval_history[env.task] = eval_returns
                     task_episodes.append(task_episode)
+                    warmup_episodes.append(task_warmup)
+                    task_step = 0
                     task_episode = 0
+                    task_warmup = 0
                     eval_returns = []
                     
                     env.next_task()
@@ -137,6 +162,7 @@ def main():
     experiment_record["stopping_time"] = avg_stopping_time
     experiment_record["grounding_episodes"] = np.sum(eps_per_ref)
     experiment_record["learning_episodes"] = np.sum(task_episodes)
+    experiment_record["warmup_episodes"] = np.sum(warmup_episodes)
 
     print(f"Saved {logger.save_json(experiment_record)}")
 

@@ -1,6 +1,6 @@
 import argparse
 from shapes.multitask_shapes import make_multitask_shapes
-from agent.agent import Agent
+from agent.agent import MultiTaskAgent
 
 EXPERIMENT_NAME = "simple_play"
 def main():
@@ -10,7 +10,7 @@ def main():
     args = ap.parse_args()
 
     env = make_multitask_shapes(seed=args.seed, max_steps=args.max_steps)
-    agent = Agent(action_space=env.action_space, ref=env.ref, spec=env.ref_spec)
+    agent = MultiTaskAgent(action_space=env.action_space, ref=env.ref, spec=env.ref_spec)
     obs, _ = env.reset(seed=args.seed)
     
     episode_return = 0

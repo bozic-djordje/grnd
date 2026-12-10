@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 from shapes.multitask_shapes import make_multitask_shapes
-from agent.agent import Agent
+from agent.agent import MultiTaskAgent
 
 
 EXPERIMENT_NAME = "referent_recovery_stopping_time"
@@ -19,9 +19,9 @@ def many_locs(n, seed=0):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--strategy", default="sufficient", choices=["sufficient", "anchored", "canonical"])
-    ap.add_argument("--k", type=int, default=4)
-    ap.add_argument("--kps", type=int, nargs="+", default=[4, 64, 512, 1024])
-    ap.add_argument("--ms", type=int, nargs="+", default=[3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+    ap.add_argument("--k", type=int, default=2)
+    ap.add_argument("--kps", type=int, nargs="+", default=[2, 32, 128, 256])
+    ap.add_argument("--ms", type=int, nargs="+", default=[3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24])
     ap.add_argument("--ground", type=int, default=1)
     ap.add_argument("--limit_kappa", type=int, default=1)
     ap.add_argument("--seed", type=int, default=0)
@@ -41,7 +41,7 @@ def main():
             W, locs = many_locs(n=kappa+1)
             env = make_multitask_shapes(episodes_per_task=None, seed=args.seed, m=m, k=args.k, H=W, W=W, locs=locs)
 
-            agent = Agent(action_space=env.action_space, ref=env.ref, spec=env.ref_spec)
+            agent = MultiTaskAgent(action_space=env.action_space, ref=env.ref, spec=env.ref_spec)
             obs, _ = env.reset(seed=args.seed)
 
             tasks_exhausted = False

@@ -32,7 +32,7 @@ class ExperimentLogger:
         self.writer = None
 
         if tensorboard:
-            from tensorboardX import SummaryWriter  # only needed when logging to TensorBoard
+            from torch.utils.tensorboard import SummaryWriter  # only needed when logging to TensorBoard
             self.writer = SummaryWriter(str(self.tb_dir))
             if args is not None:
                 rows = "\n".join(f"| {k} | {v} |" for k, v in vars(args).items())
