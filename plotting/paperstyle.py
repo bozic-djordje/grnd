@@ -23,9 +23,10 @@ import numpy as np
 import matplotlib as mpl
 from matplotlib.ticker import (Locator, LogFormatterMathtext, MultipleLocator,
                                NullFormatter)
+from matplotlib.transforms import Bbox
 
 __all__ = ["use", "save", "DPI", "FIG_1COL", "PLOT_CYCLE", "colour",
-           "step_axis", "log2_axis"]
+           "step_axis", "log2_axis", "place_legend"]
 
 # ============================================================================
 # 1.  Colours
@@ -158,3 +159,55 @@ def log2_axis(ax, which="x"):
     axis.set_minor_locator(_Pow2Locator(every=1))
     axis.set_minor_formatter(NullFormatter())
     return ax
+
+
+# ============================================================================
+# 4.  Legend
+# ============================================================================
+def _legend_hits_lines(ax, leg) -> bool:
+    """Whether the legend box touches any plotted line or marker."""
+    fig = ax.figure
+    renderer = fig.canvas.get_renderer()
+    box = leg.get_window_extent(renderer)
+    px_per_pt = fig.dpi / 72
+    for line in ax.get_lines():
+        # half a marker (or half the stroke) of clearance around the box
+        pad = max(line.get_markersize(), line.get_linewidth()) / 2 * px_per_pt
+        padded = Bbox.from_extents(box.x0 - pad, box.y0 - pad, box.x1 + pad, box.y1 + pad)
+        path = line.get_transform().transform_path(line.get_path())
+        if path.intersects_bbox(padded, filled=False):
+            return True
+    return False
+
+
+def place_legend(ax, grow: float = 0.12, max_grows: int = 6, **kw):
+    """Put the legend where it touches no line.
+
+    Tries matplotlib's "best" spot first.  If every spot touches a line, the
+    y-axis is extended upwards by `grow` of its height (on its own scale, so
+    in decades on a log axis) to open room at the top, up to `max_grows`
+    times.  If that is still not enough, the y-limits are restored and the
+    legend goes above the axes.
+    """
+    fig = ax.figure
+    leg = ax.legend(loc="best", **kw)
+    fig.draw_without_rendering()
+    scale = ax.yaxis.get_transform()             # data -> axis scale (log, linear, ...)
+    lo, hi = ax.get_ylim()
+    for i in range(max_grows + 1):
+        if not _legend_hits_lines(ax, leg):
+            return leg
+        if i == max_grows:
+            break
+        a, b = scale.transform([lo, hi])
+        ax.set_ylim(lo, scale.inverted().transform([b + (i + 1) * grow * (b - a)])[0])
+        fig.draw_without_rendering()
+
+    ax.set_ylim(lo, hi)
+    n = len(ax.get_legend_handles_labels()[0])
+    for ncol in range(n, 0, -1):                 # as many columns as fit the axes width
+        leg = ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.02), ncol=ncol, **kw)
+        fig.draw_without_rendering()
+        if leg.get_window_extent().width <= ax.get_window_extent().width:
+            break
+    return leg
