@@ -23,3 +23,16 @@ def load(experiment: str, file: str | None = None) -> tuple[dict, Path]:
         path = max(paths, key=lambda p: p.stat().st_mtime)
     with open(path) as f:
         return json.load(f), path
+
+
+def load_all(folder: str | Path) -> list[tuple[dict, Path]]:
+    """Every JSON file directly inside `folder` (not its subfolders), as
+    (contents, path) pairs in name order."""
+    paths = sorted(Path(folder).glob("*.json"))
+    if not paths:
+        raise FileNotFoundError(f"no results in {folder}")
+    records = []
+    for p in paths:
+        with open(p) as f:
+            records.append((json.load(f), p))
+    return records
