@@ -1,0 +1,85 @@
+import numpy as np
+import torch
+import torch.nn.functional as F
+from gymnasium import spaces
+
+from agent.utils import ReplayBuffer, q_network
+
+
+class TabularSkill:
+    def __init__(self, n_actions, gamma, lr=0.1):
+        self.n_actions = n_actions
+        self.gamma = gamma
+        self.lr = lr
+        self.q_table = {}
+
+    def q(self, s):
+        s = tuple(s)
+        # Note to self: Considr other initialisations
+        if s not in self.q_table:
+            self.q_table[s] = np.zeros(self.n_actions)
+        return self.q_table[s]
+
+    def update(self, s, a, r, s_nxt, term):
+        q_target = r + (1 - term) * self.gamma * np.max(self.q(s_nxt))
+        q_s = self.q(s)
+        q_s[a] += self.lr * (q_target - q_s[a])
+
+
+class DQNSkill:
+    """One skill's deep Q-network, following CleanRL's dqn.py: the network trains on minibatches from a
+    replay buffer, against a target network synced every target_network_frequency steps (tau=1: copied).
+    Training starts as soon as the buffer holds one batch (no warm-up phase, unlike CleanRL).
+    For this small environment lr, batch_size and train_frequency differ from CleanRL's (2.5e-4, 128, 10);
+    the other defaults are CleanRL's. The state goes into the network one-hot encoded: each factor
+    of the MultiDiscrete state_space becomes a block of nvec[j] indicators (gymnasium's spaces.flatten).
+    hidden_sizes: width of each hidden layer of the Q-network (see utils.q_network)."""
+
+    def __init__(self, n_actions, gamma, rng, state_space, hidden_sizes=(120, 84), lr=1e-3, buffer_size=10_000,
+                 batch_size=32, train_frequency=1, target_network_frequency=500, tau=1.0):
+        self.state_space = state_space
+        obs_dim = spaces.flatdim(state_space)
+        self.gamma = gamma
+        self.batch_size = batch_size
+        self.train_frequency = train_frequency
+        self.target_network_frequency = target_network_frequency
+        self.tau = tau
+        self.steps = 0
+
+        # One draw from the agent's rng seeds both the weight initialisation and the buffer's sampling
+        seed = int(rng.integers(2**31))
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(seed)
+            self.q_network = q_network(obs_dim, n_actions, hidden_sizes)
+            self.target_network = q_network(obs_dim, n_actions, hidden_sizes)
+        self.target_network.load_state_dict(self.q_network.state_dict())
+        self.optimizer = torch.optim.Adam(self.q_network.parameters(), lr=lr)
+        self.buffer = ReplayBuffer(buffer_size, obs_dim, rng=np.random.default_rng(seed))
+
+    def _encode(self, s):
+        return spaces.flatten(self.state_space, s)
+
+    def q(self, s):
+        with torch.no_grad():
+            return self.q_network(torch.as_tensor(self._encode(s), dtype=torch.float32)).numpy()
+
+    def update(self, s, a, r, s_nxt, term):
+        self.buffer.add(self._encode(s), a, r, self._encode(s_nxt), term)
+        self.steps += 1
+        if len(self.buffer) < self.batch_size:
+            return
+
+        if self.steps % self.train_frequency == 0:
+            s, a, r, s_nxt, term = (torch.from_numpy(x) for x in self.buffer.sample(self.batch_size))
+            with torch.no_grad():
+                target_max = self.target_network(s_nxt).max(dim=1).values
+                td_target = r + self.gamma * target_max * (1 - term)
+            q_sa = self.q_network(s).gather(1, a[:, None]).squeeze(1)
+            loss = F.mse_loss(q_sa, td_target)
+            self.optimizer.zero_grad()
+            loss.backward()
+            self.optimizer.step()
+
+        if self.steps % self.target_network_frequency == 0:
+            for target_param, param in zip(self.target_network.parameters(), self.q_network.parameters()):
+                target_param.data.copy_(self.tau * param.data + (1.0 - self.tau) * target_param.data)

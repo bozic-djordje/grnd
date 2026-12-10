@@ -1,5 +1,7 @@
 import numpy as np
+
 from agent.utils import Scheduler, ExponentialScheduler
+from agent.skills import TabularSkill, DQNSkill
 
 
 def intersective_grounding(dataset:list[tuple]) -> dict:
@@ -22,11 +24,23 @@ def intersective_grounding(dataset:list[tuple]) -> dict:
     return semantic_map
 
 
-class Agent:
-    def __init__(self, action_space, ref, spec, lr=0.1, gamma=0.9, epsilon=None, symmetry_aware=False, seed=None):
-        self.rng = np.random.default_rng(seed)
+class MultiTaskAgent:
+    def __init__(self, action_space, ref, spec, lr=0.1, gamma=0.9, epsilon=None, symmetry_aware=False, seed=None,
+                 skill_type="tabular", observation_space=None, hidden_sizes=(120, 84)):
         
+        if skill_type not in ("tabular", "dqn"):
+            raise ValueError(f'skill_type must be "tabular" or "dqn", got {skill_type!r}')
+        if skill_type == "dqn" and observation_space is None:
+            raise ValueError('skill_type="dqn" needs observation_space to size the network')
+        
+        self.rng = np.random.default_rng(seed)
+        self._skill_type = skill_type
+
         self.actions = action_space
+        # Required only if skill_type is "dqn"
+        self.observation_space = observation_space
+        # Used only if skill_type is "dqn": width of each hidden layer of the Q-network
+        self.hidden_sizes = tuple(hidden_sizes)
         self.ref = ref
         self.spec = spec
         self.lr = lr
@@ -43,10 +57,10 @@ class Agent:
     def _observe_referents(self, obs) -> list:
         referents = set()
         for j in range(len(obs["state"])):
-            e = self.ref(j) 
+            e = self.ref(j)
             if e is not None:
                 referents.add(e)
-        
+
         specs = []
         for e in referents:
             specs.append(self.spec(e, s=obs["state"]))
@@ -56,24 +70,19 @@ class Agent:
         q = np.asarray(a_vals)
         return self.rng.choice(np.flatnonzero(q == q.max()))
 
-    def _select_skill(self, c, u) -> dict:
-        skill_q_table = None
-        
-        if c in self.skill_library:
-            skills = self.skill_library[c]
-            # Note to self: Implement symmetry_aware agent later. 
-            # Re-labelling should happen here probably.
-            if u in skills:
-                skill_q_table = skills[u]
-            else:
-                skill_q_table = {}
-                skills[u] = skill_q_table
-        else:
-            skill_q_table = {}
-            skills = {u: skill_q_table}
-            self.skill_library[c] = skills
+    def _make_skill(self):
+        if self._skill_type == "tabular":
+            return TabularSkill(n_actions=self.actions.n, gamma=self.gamma, lr=self.lr)
+        return DQNSkill(n_actions=self.actions.n, gamma=self.gamma, rng=self.rng,
+                        state_space=self.observation_space["state"], hidden_sizes=self.hidden_sizes)
 
-        return skill_q_table
+    def _select_skill(self, c, u):
+        skills = self.skill_library.setdefault(c, {})
+        # Note to self: Implement symmetry_aware agent later.
+        # Re-labelling should happen here probably.
+        if u not in skills:
+            skills[u] = self._make_skill()
+        return skills[u]
 
     def _update_hypothesis(self, candidates, u):
         if u in self.hypothesis_library:
@@ -95,39 +104,22 @@ class Agent:
         else:
             next_task_ready = False
 
-        return next_task_ready    
+        return next_task_ready
 
-    def _update_q_table(self, obs, a, obs_nxt, r, term):
-        c = obs["condition"]
-        u = frozenset(obs["utterance"])
-        s = tuple(obs["state"])
-        s_nxt = tuple(obs_nxt["state"])
-        
-        skill_q_table = self._select_skill(c=c, u=u)
-
-        if s_nxt not in skill_q_table:
-            skill_q_table[s_nxt] = np.zeros(self.actions.n)
-
-        q_target = r + (1 - term) * self.gamma * np.max(skill_q_table[s_nxt])
-        skill_q_table[s][a] += self.lr * (q_target - skill_q_table[s][a])
+    def _update_skill(self, obs, a, obs_nxt, r, term):
+        skill = self._select_skill(c=obs["condition"], u=frozenset(obs["utterance"]))
+        skill.update(s=obs["state"], a=a, r=r, s_nxt=obs_nxt["state"], term=term)
 
     def reset_epsilon(self):
         self.epsilon.reset()
-    
-    def select_action(self, obs):
-        c = obs["condition"]
-        u = frozenset(obs["utterance"])
-        s = tuple(obs["state"])
-        skill_q_table = self._select_skill(c=c, u=u)
 
-        # Note to self: Considr other initialisations
-        if s not in skill_q_table:
-            skill_q_table[s] = np.zeros(self.actions.n)
-        
+    def select_action(self, obs):
+        skill = self._select_skill(c=obs["condition"], u=frozenset(obs["utterance"]))
+
         if not self.greedy_mode and self.rng.random() < self.epsilon.current:
             action = self.rng.integers(self.actions.n)
         else:
-            action = self._random_argmax(a_vals=skill_q_table[s])
+            action = self._random_argmax(a_vals=skill.q(obs["state"]))
 
         if not self.greedy_mode:
             self.epsilon.step()
@@ -135,11 +127,9 @@ class Agent:
 
     def update(self, obs, a, obs_nxt, r, term):
         ready = self._update_dataset_and_check_hypothesis(obs)
-        self._update_q_table(obs, a, obs_nxt, r, term)
+        self._update_skill(obs, a, obs_nxt, r, term)
         return ready
 
     def ground(self) -> dict:
         self.grounding_map = intersective_grounding(self.dataset)
         return self.grounding_map
-      
-        
