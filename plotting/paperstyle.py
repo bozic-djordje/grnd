@@ -61,6 +61,7 @@ _BASE_RC = {
     "axes.facecolor": "white",
     "savefig.bbox": "tight",
     "savefig.pad_inches": 0.02,
+    "pdf.fonttype": 42,       # TrueType in PDFs; Type 3 fails venue font checks
 }
 
 

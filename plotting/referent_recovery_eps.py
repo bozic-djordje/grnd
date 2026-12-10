@@ -42,9 +42,10 @@ def main():
     ax.legend(loc="upper right")
 
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)
-    out_path = FIGURES_DIR / f"{EXPERIMENT_NAME}.png"
-    ps.save(fig, out_path)
-    print(f"Saved {out_path}")
+    out_path = FIGURES_DIR / f"{path.stem}.png"     # named after the results file
+    for p in (out_path, out_path.with_suffix(".pdf")):
+        ps.save(fig, p)
+        print(f"Saved {p}")
 
 
 if __name__ == "__main__":
