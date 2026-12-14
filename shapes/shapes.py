@@ -7,9 +7,11 @@ State s (int64, length D*n_refs + 2, with D = m + 1):
     s[D*e + p]   feature of property p of referent e   (p < m)
     s[D*e + m]   loc of referent e, flat r*W + c
     s[AG]        agent loc (flat), AG = D*n_refs
-    s[PK]        picked: 1 iff the agent currently holds a referent, PK = AG + 1
-The f-th feature name of property p is encoded as  p*k + perm_p[f] + feature_base*m*k.
-feature_base 0 -> perm_p = identity. Distinct bases give disjoint features (isomorphic envs).
+    s[PK]        picked: PICKED = H*W + 1 iff the agent currently holds a referent, else UNPICKED = H*W
+The f-th feature name of property p is encoded as  F0 + feature_base*m*k + p*k + perm_p[f],  F0 = H*W + 2.
+Value ranges: loc [0, H*W), picked {H*W, H*W + 1}, property p [F0 + (b*m + p)*k, F0 + (b*m + p + 1)*k):
+pairwise disjoint, so a value determines its factor type. feature_base 0 -> perm_p = identity.
+Distinct bases give disjoint features (isomorphic envs); loc and picked are the same in all of them.
 """
 import time
 from functools import partial
@@ -39,14 +41,14 @@ LW = 0.022                                            # outline width, cell unit
 GLYPHS = "■▲●◆"
 
 
-def c_goto(s, e, D, m, AG, PK):
+def c_goto(s, e, D, m, AG, PK, PICKED):
     """Satisfaction condition go-to: referent e is at the agent's location."""
     return bool(s[D * e + m] == s[AG])
 
 
-def c_pickup(s, e, D, m, AG, PK):
+def c_pickup(s, e, D, m, AG, PK, PICKED):
     """Satisfaction condition pick-up: go-to holds and the agent is holding (that) referent."""
-    return c_goto(s, e, D, m, AG, PK) and bool(s[PK] == 1)
+    return c_goto(s, e, D, m, AG, PK, PICKED) and bool(s[PK] == PICKED)
 
 
 def _hex2rgb(h):
@@ -152,13 +154,16 @@ class Shapes(gym.Env):
         self.outer = self  # env whose meta()/frame() the viewer shows; a wrapper sets itself here
         self.free = np.ones((H, W), bool)  # all free for now; a map matrix would set walls here
 
+        # value ranges, pairwise disjoint: loc [0, H*W), picked {H*W, H*W + 1}, features from F0 up
+        self.UNPICKED, self.PICKED, self.F0 = H * W, H * W + 1, H * W + 2
+
         # feature names (words) and features: code[p, f] = feature of the f-th name of property p
         self.prop_names = [BASE_PROPS[p] if p < 3 else f"prt_{p + 1}" for p in range(m)]
         self.feat_names = [[BASE_FEATS[p][f] if p < 3 and f < 4 else f"ftr_{p + 1}_{f + 1}"
                             for f in range(k)] for p in range(m)]           # Y_i per property
         rng = np.random.default_rng(feature_base)
         perms = [rng.permutation(k) if feature_base else np.arange(k) for _ in range(m)]
-        self.code = np.array([[feature_base * m * k + p * k + perms[p][f] for f in range(k)]
+        self.code = np.array([[self.F0 + feature_base * m * k + p * k + perms[p][f] for f in range(k)]
                               for p in range(m)], np.int64)
         self.decode = {int(self.code[p, f]): (p, f) for p in range(m) for f in range(k)}
         self.properties = self.code.tolist()  # features of each property, in feature-name order
@@ -179,13 +184,13 @@ class Shapes(gym.Env):
         self.REF = np.array([e for e in self.E for _ in range(self.D)] + [-1, -1])  # ref tabulated, -1 = bottom
         self.I_ref = [i for i in self.I if (self.REF[self.TYPE == i] >= 0).all()]  # property labels
 
-        lo = [feature_base * m * k + p * k for p in range(m)] + [0]
+        lo = [self.F0 + feature_base * m * k + p * k for p in range(m)] + [0]
         self.observation_space = spaces.MultiDiscrete(
             np.array(([k] * m + [H * W]) * self.n_refs + [H * W, 2]),
-            start=np.array(lo * self.n_refs + [0, 0]), dtype=np.int64)
+            start=np.array(lo * self.n_refs + [0, self.UNPICKED]), dtype=np.int64)
         self.action_space = spaces.Discrete(len(ACTIONS))
         # satisfaction conditions c(s, e) -> bool, bound to this layout (small and picklable)
-        layout = dict(D=self.D, m=m, AG=self.AG, PK=self.PK)
+        layout = dict(D=self.D, m=m, AG=self.AG, PK=self.PK, PICKED=self.PICKED)
         self.conditions = {"go-to": partial(c_goto, **layout), "pick-up": partial(c_pickup, **layout)}
         self.c_goto, self.c_pickup = self.conditions["go-to"], self.conditions["pick-up"]
 
@@ -238,6 +243,7 @@ class Shapes(gym.Env):
             s[self.D * e: self.D * e + self.m] = self.code[np.arange(self.m), feats[e]]
             s[self.D * e + self.m] = r * self.W + c
         s[self.AG] = self.start[0] * self.W + self.start[1]
+        s[self.PK] = self.UNPICKED
         self.s, self.prev_s = s, s.copy()
         self.t, self.r, self.ret, self.last_action = 0, 0.0, 0.0, None
         self.terminated = self.truncated = False
@@ -259,9 +265,9 @@ class Shapes(gym.Env):
                 if held is not None:
                     s2[self.D * held + self.m] = l
         elif a == PICKUP and held is None and self._ref_at(s, s[self.AG]) is not None:
-            s2[self.PK] = 1
+            s2[self.PK] = self.PICKED
         elif a == DROP and held is not None:
-            s2[self.PK] = 0
+            s2[self.PK] = self.UNPICKED
         self.r = float(self.reward_fn(s, a, s2))
         self.prev_s, self.s = s, s2
         self.t, self.ret, self.last_action = self.t + 1, self.ret + self.r, ACTIONS[a]
@@ -276,7 +282,7 @@ class Shapes(gym.Env):
         return int(hits[0]) if len(hits) else None
 
     def _held(self, s):
-        return self._ref_at(s, s[self.AG]) if s[self.PK] else None
+        return self._ref_at(s, s[self.AG]) if s[self.PK] == self.PICKED else None
 
     def _info(self):
         return {"t": self.t, "goal": self.goal, "targets": list(self.targets),
@@ -348,7 +354,7 @@ class Shapes(gym.Env):
         ar, ac = divmod(int(self.s[self.AG]), self.W)
         rows = ["".join(f"[{cells[r][c]}]" if (r, c) == (ar, ac) else f" {cells[r][c]} "
                         for c in range(self.W)) for r in range(self.H)]
-        return "\n".join(rows + [f"t={self.t} r={self.r} ret={self.ret} picked={self.s[self.PK]} "
+        return "\n".join(rows + [f"t={self.t} r={self.r} ret={self.ret} picked={self.value_name(self.PK, self.s[self.PK])} "
                                  f"goal={self.goal_str()}"])
 
     # ---- viewer payloads (JSON-serialisable) ----
@@ -361,7 +367,7 @@ class Shapes(gym.Env):
         t = self.TYPE[j]
         if t < self.m:
             return self.feat_name(v)
-        return str(divmod(int(v), self.W)) if t == self.T_LOC else ("yes" if v else "no")
+        return str(divmod(int(v), self.W)) if t == self.T_LOC else ("yes" if v == self.PICKED else "no")
 
     def meta(self):
         return {"H": self.H, "W": self.W, "m": self.m, "k": self.k, "n_refs": self.n_refs,

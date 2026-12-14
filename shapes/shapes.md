@@ -54,27 +54,32 @@ A state is an integer vector whose entries are grouped by referent. Referent $e$
 consecutive entries starting at index $De$: the first $m$ hold its features, one per property in the
 order size, colour, shape and any further properties, and the last holds its location. A location
 $(r, c)$ is flattened to the single integer $rW + c$. The final two entries describe no referent: entry
-$AG = D \cdot n_{\mathrm{refs}}$ holds the agent's location, and entry $PK = AG + 1$ is the picked flag,
-which equals 1 while the agent holds a referent. With the default three properties and five referents,
-the state therefore has $5 \cdot 4 + 2 = 22$ entries.
+$AG = D \cdot n_{\mathrm{refs}}$ holds the agent's location, and entry $PK = AG + 1$ is the picked flag.
+The picked flag takes the value $HW + 1$ while the agent holds a referent and $HW$ otherwise. With the
+default three properties and five referents, the state therefore has $5 \cdot 4 + 2 = 22$ entries.
 
 Each feature name is encoded as a feature as follows. The $f$-th feature name of property $p$ (both
 counted from zero) is encoded as
 
-$$v = p\,k + \mathrm{perm}_p(f) + b\,m\,k,$$
+$$v = F_0 + b\,m\,k + p\,k + \mathrm{perm}_p(f), \qquad F_0 = HW + 2,$$
 
 where $k$ is the number of features per property, $b$ is the `feature_base`, and $\mathrm{perm}_p$ is a
 permutation of $\{0, \dots, k-1\}$ drawn from a random generator seeded with $b$. For $b = 0$ every
-$\mathrm{perm}_p$ is the identity, so that with $m = 3$ and $k = 4$ the sizes are encoded as 0–3, the
-colours as 4–7 and the shapes as 8–11. Since every property occupies its own block of $k$ values, no two
-properties share a feature; consequently the sets $Y_i$ are disjoint, and a set of features can always be
-assigned back to its properties. The full table of encodings is `env.code[p, f]`, and `env.encoding`
-presents the same table indexed by names.
+$\mathrm{perm}_p$ is the identity, so that with $m = 3$, $k = 4$ and the 5 × 5 grid the sizes are encoded
+as 27–30, the colours as 31–34 and the shapes as 35–38. Since every property occupies its own block of $k$
+values, no two properties share a feature; consequently the sets $Y_i$ are disjoint, and a set of
+features can always be assigned back to its properties. The full table of encodings is `env.code[p, f]`,
+and `env.encoding` presents the same table indexed by names.
 
-Environments that share $m$ and $k$ but differ in $b$ are isomorphic. They have identical dynamics,
-rewards and feature names, but their features occupy disjoint ranges $[bmk, (b+1)mk)$ and are permuted
-within each property. An agent moved from one such environment to another therefore observes entirely new
-features while receiving the same utterances.
+The value ranges of all factor types are pairwise disjoint: locations occupy $[0, HW)$, the picked flag
+$\{HW, HW + 1\}$, and the features start at $F_0$. A single value therefore determines the type of the
+factor it belongs to, without reference to its position in the state.
+
+Environments that share $m$, $k$ and the grid but differ in $b$ are isomorphic. They have identical
+dynamics, rewards and feature names, but their features occupy disjoint ranges
+$[F_0 + bmk, F_0 + (b+1)mk)$ and are permuted within each property, whereas locations and the picked flag
+are encoded identically in all of them. An agent moved from one such environment to another therefore
+observes entirely new features while receiving the same utterances.
 
 The grid is 5 × 5 by default. The five referents are spawned at fixed cells and indexed by the row-first
 order of these cells, and the agent always starts at (0, 0). At every reset the features of each referent
@@ -181,6 +186,7 @@ during training and evaluation; rendering is then limited to `render_fps` (10) f
 | `meaning` | semantic map $\mu$: word → feature |
 | `encoding` | property name → {feature name → feature} |
 | `D`, `AG`, `PK` | entries per referent, index of agent loc, index of picked flag |
+| `UNPICKED`, `PICKED`, `F0` | picked-flag values $HW$, $HW + 1$; first feature value $HW + 2$ |
 | `T_LOC`, `T_PICK` | type labels of loc and picked |
 | `I`, `I_ref`, `type_names` | factor type labels, property labels, type names |
 | `E` | referent indices |
@@ -221,7 +227,7 @@ during training and evaluation; rendering is then limited to `render_fps` (10) f
 | `_ref_at(s, l)`, `_held(s)` | referent at loc `l`; held referent |
 | `_info()`, `_ansi()`, `_referent(...)` | info dict; text rendering; primitives of one referent |
 
-Module-level: `c_goto(s, e, D, m, AG, PK)`, `c_pickup(...)` (unbound conditions); constants `ACTIONS`,
+Module-level: `c_goto(s, e, D, m, AG, PK, PICKED)`, `c_pickup(...)` (unbound conditions); constants `ACTIONS`,
 `BASE_PROPS`, `BASE_FEATS`, `DEFAULT_LOCS`.
 
 ## Reference: `MultitaskShapes`
