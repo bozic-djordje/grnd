@@ -25,7 +25,7 @@ def intersective_grounding(dataset:list[tuple]) -> dict:
 
 
 class MultiTaskAgent:
-    def __init__(self, action_space, ref, spec, lr=0.1, gamma=0.9, epsilon=None, symmetry_aware=False, seed=None,
+    def __init__(self, action_space, ref, spec, lr=0.1, gamma=0.9, epsilon=None, property_domains=None, seed=None,
                  skill_type="tabular", observation_space=None, hidden_sizes=(120, 84)):
         
         if skill_type not in ("tabular", "dqn"):
@@ -50,8 +50,11 @@ class MultiTaskAgent:
         self.skill_library = {}
         self.hypothesis_library = {}
         self.dataset = []
-        self.grounding_map = None
-        self.symmetry_aware = symmetry_aware
+
+        self.grounding_map: dict = None
+        self.grounding_map_inv: dict = None
+        
+        self.property_domains = property_domains
         self.greedy_mode = False
 
     def _observe_referents(self, obs) -> list:
@@ -76,13 +79,17 @@ class MultiTaskAgent:
         return DQNSkill(n_actions=self.actions.n, gamma=self.gamma, rng=self.rng,
                         state_space=self.observation_space["state"], hidden_sizes=self.hidden_sizes)
 
-    def _select_skill(self, c, u):
+    def _select_skill(self, c, u) -> tuple:
         skills = self.skill_library.setdefault(c, {})
-        # Note to self: Implement symmetry_aware agent later.
-        # Re-labelling should happen here probably.
+        
+        if self.property_domains and self.grounding_map and skills:
+            # Symmetry-aware agent (Algorithm 2)
+            u_found, skill = next(iter(skills.items()))
+            return skill, u_found
+        
         if u not in skills:
             skills[u] = self._make_skill()
-        return skills[u]
+        return skills[u], u
 
     def _update_hypothesis(self, candidates, u):
         if u in self.hypothesis_library:
@@ -106,20 +113,69 @@ class MultiTaskAgent:
 
         return next_task_ready
 
+    def _build_relabelling(self, u, u_found) -> dict:
+        f = {}
+        # For each word in the current utterance u, we need to find the corresponding feature value via grounded language and swap it
+        # with the feature value of the known utterance u_found
+        for w in u:
+            ftr_origin = self.grounding_map[w]
+            # property domains is a dictionary from features to all other features from the same domain
+            dom_ftr_origin = self.property_domains[ftr_origin]
+            # We need to find which w in u_found has a feature ftr_dest from the same domain as dom_fr_origin
+            # One way to do this is iterate over features of dom_ftr_origin, map them back to words via an inverse of grounding map
+            # and see which word exists in u_found
+            for ftr_candidate in dom_ftr_origin:
+                w_candidate = self.grounding_map_inv[ftr_candidate]
+                if w_candidate in u_found:
+                    ftr_dest = ftr_candidate
+                    break
+            
+            f[ftr_origin] = ftr_dest
+            f[ftr_dest] = ftr_origin
+            
+        return f
+    
+    def _apply_relabelling(self, f, state):
+        relabelled_state = state.copy()
+        for j in range(len(state)):
+            e = self.ref(j)
+            if e is not None:
+                relabelled_state[j] = f.get(state[j], state[j])
+        return relabelled_state
+
     def _update_skill(self, obs, a, obs_nxt, r, term):
-        skill = self._select_skill(c=obs["condition"], u=frozenset(obs["utterance"]))
-        skill.update(s=obs["state"], a=a, r=r, s_nxt=obs_nxt["state"], term=term)
+        c = obs["condition"]
+        u = frozenset(obs["utterance"])
+        state = obs["state"]
+        state_nxt = obs_nxt["state"]
+        
+        skill, u_skill = self._select_skill(c=c, u=u)
+        
+        if u_skill != u:
+            f = self._build_relabelling(u=u, u_found=u_skill)
+            state = self._apply_relabelling(f=f, state=state)
+            state_nxt = self._apply_relabelling(f=f, state=state_nxt)
+        
+        skill.update(s=state, a=a, r=r, s_nxt=state_nxt, term=term)
 
     def reset_epsilon(self):
         self.epsilon.reset()
 
     def select_action(self, obs):
-        skill = self._select_skill(c=obs["condition"], u=frozenset(obs["utterance"]))
+        c = obs["condition"]
+        u = frozenset(obs["utterance"])
+        state = obs["state"]
+
+        skill, u_skill = self._select_skill(c=c, u=u)
+
+        if u_skill != u:
+            f = self._build_relabelling(u=u, u_found=u_skill)
+            state = self._apply_relabelling(f=f, state=state)
 
         if not self.greedy_mode and self.rng.random() < self.epsilon.current:
             action = self.rng.integers(self.actions.n)
         else:
-            action = self._random_argmax(a_vals=skill.q(obs["state"]))
+            action = self._random_argmax(a_vals=skill.q(state))
 
         if not self.greedy_mode:
             self.epsilon.step()
@@ -132,4 +188,5 @@ class MultiTaskAgent:
 
     def ground(self) -> dict:
         self.grounding_map = intersective_grounding(self.dataset)
+        self.grounding_map_inv = {ftr: w for w, ftr in self.grounding_map.items()}
         return self.grounding_map
