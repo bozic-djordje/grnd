@@ -29,6 +29,7 @@ The code requires gymnasium (version 1.0 or later) and numpy.
 | $\mathrm{ref}$ | `env.ref(j)` | referent described by $X_j$, `None` = $\bot$; tabulated in `env.REF` (−1 = $\bot$) |
 | $\mathcal I_{\mathrm{ref}}$ | `env.I_ref` | property labels; loc and picked are not properties |
 | $\mathrm{Dom}(\mathcal X_i)$, $i \in \mathcal I_{\mathrm{ref}}$ | `env.properties[i]` | features of property $i$, in feature-name order |
+| domain of a feature | `env.property_domains[v]` | all features of $v$'s property, $v$ included; also on `MultitaskShapes` |
 | $X_i^e(s)$ | `s[env.D*e + i]` | $i < m$: property, $i = m$: loc; agent loc `s[env.AG]` |
 | $\mathrm{spec}(e)$ | `env.ref_spec(e, s=None)` | features of referent $e$; current state by default (immutability); `spec` is reserved by gym |
 | $Y_i$ | `env.feat_names[i]` | feature names of property $i$ |
@@ -185,6 +186,7 @@ during training and evaluation; rendering is then limited to `render_fps` (10) f
 | `code` | `(m, k)` array: feature of the $f$-th name of property $p$ |
 | `decode` | feature → $(p, f)$ |
 | `properties` | features per property, in feature-name order ($\mathrm{Dom}(\mathcal X_i)$) |
+| `property_domains` | feature → tuple of all features of its property (itself included), built from `properties` |
 | `vocab` | vocabulary $\mathcal V$, ordered by property |
 | `meaning` | semantic map $\mu$: word → feature |
 | `encoding` | property name → {feature name → feature} |
@@ -252,6 +254,7 @@ referents); tasks follow the set's order. `episodes_per_task`: N → switch ever
 | `strategy`, `episodes_per_task`, `cond_mode`, `cond_access` | constructor arguments |
 | `rng` | generator for random conditions |
 | `referents` | the strategy's referents in task order (sets of features) |
+| `property_domains` | `Shapes.property_domains`, exposed so agents can take `env.property_domains` |
 | `task`, `episode_in_task` | current task index, episodes started in it |
 | `referent` | target spec $\sigma$ (one feature per property) |
 | `cond_name` | active condition name |

@@ -167,6 +167,8 @@ class Shapes(gym.Env):
                               for p in range(m)], np.int64)
         self.decode = {int(self.code[p, f]): (p, f) for p in range(m) for f in range(k)}
         self.properties = self.code.tolist()  # features of each property, in feature-name order
+        # feature -> all features of its property (itself included), in feature-name order
+        self.property_domains = {v: tuple(feats) for feats in self.properties for v in feats}
         self.vocab = [w for names in self.feat_names for w in names]       # vocabulary V
         self.meaning = {self.feat_names[p][f]: int(self.code[p, f])         # semantic map mu
                         for p in range(m) for f in range(k)}
