@@ -1,8 +1,11 @@
-"""Reading experiment results written by experiments/*.py."""
+"""Reading experiment results written by experiments/*.py: JSON records, or TensorBoard logs."""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
+
+import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 RESULTS_DIR = ROOT / "experiments" / "results"
@@ -36,3 +39,31 @@ def load_all(folder: str | Path) -> list[tuple[dict, Path]]:
         with open(p) as f:
             records.append((json.load(f), p))
     return records
+
+
+def tensorboard_runs(folder: str | Path) -> list[Path]:
+    """Every TensorBoard run folder under `folder`, at any depth: each folder holding an events.out.tfevents.* file,
+    in path order."""
+    runs = sorted({p.parent for p in Path(folder).rglob("events.out.tfevents.*")})
+    if not runs:
+        raise FileNotFoundError(f"no TensorBoard runs under {folder}")
+    return runs
+
+
+def load_tensorboard(run_dir: str | Path) -> tuple[dict[str, tuple[np.ndarray, np.ndarray]], dict[str, str]]:
+    """One TensorBoard run folder: its scalars, {tag: (steps, values)} in logging order (two values may share a
+    step), and the arguments ExperimentLogger logged as a text table, {name: value as a string}."""
+    from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+    acc = EventAccumulator(str(run_dir), size_guidance={"scalars": 0, "tensors": 0})  # 0: keep every event
+    acc.Reload()
+    scalars = {}
+    for tag in acc.Tags()["scalars"]:
+        events = acc.Scalars(tag)
+        scalars[tag] = (np.array([e.step for e in events]), np.array([e.value for e in events]))
+    args = {}
+    for tag in acc.Tags()["tensors"]:
+        if tag.startswith("args"):
+            table = acc.Tensors(tag)[-1].tensor_proto.string_val[0].decode()
+            args.update(re.findall(r"^\| (\S+) \| (.*?) \|$", table, re.MULTILINE))
+    args.pop("arg", None)  # the table's header row
+    return scalars, args
