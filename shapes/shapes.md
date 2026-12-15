@@ -56,7 +56,7 @@ order size, colour, shape and any further properties, and the last holds its loc
 $(r, c)$ is flattened to the single integer $rW + c$. The final two entries describe no referent: entry
 $AG = D \cdot n_{\mathrm{refs}}$ holds the agent's location, and entry $PK = AG + 1$ is the picked flag.
 The picked flag takes the value $HW + 1$ while the agent holds a referent and $HW$ otherwise. With the
-default three properties and five referents, the state therefore has $5 \cdot 4 + 2 = 22$ entries.
+default three properties and four referents, the state therefore has $4 \cdot 4 + 2 = 18$ entries.
 
 Each feature name is encoded as a feature as follows. The $f$-th feature name of property $p$ (both
 counted from zero) is encoded as
@@ -81,8 +81,11 @@ $[F_0 + bmk, F_0 + (b+1)mk)$ and are permuted within each property, whereas loca
 are encoded identically in all of them. An agent moved from one such environment to another therefore
 observes entirely new features while receiving the same utterances.
 
-The grid is 5 × 5 by default. The five referents are spawned at fixed cells and indexed by the row-first
-order of these cells, and the agent always starts at (0, 0). At every reset the features of each referent
+The grid is 5 × 5 by default. Four referents are spawned in its corners, (0, 0), (0, 4), (4, 0) and
+(4, 4), and are indexed by the row-first order of these cells, while the agent always starts in the centre
+cell (2, 2), so that every referent is four moves away from the start. For other grid sizes the default
+layout is likewise one referent per corner and the agent at $(\lfloor H/2 \rfloor, \lfloor W/2 \rfloor)$;
+`locs` and `start` override it. Cells stay fixed for the lifetime of the environment. At every reset the features of each referent
 are sampled uniformly and independently, which amounts to sampling with replacement from all $k^m$
 referents, so that duplicate referents may occur. Features do not change within an episode, that is, referents are immutable. When $m > 3$ the additional properties are named `prt_4`, `prt_5`, …, and when
 $k > 4$ every property receives placeholder feature names of the form `ftr_{p}_{f}`, both indices counted
@@ -165,9 +168,9 @@ during training and evaluation; rendering is then limited to `render_fps` (10) f
 
 ## Reference: `Shapes`
 
-`Shapes(m=3, k=4, H=5, W=5, locs=None, start=(0, 0), feature_base=0, max_steps=200, on_success="continue", render_mode=None, render_port=8765)`
+`Shapes(m=3, k=4, H=5, W=5, locs=None, start=None, feature_base=0, max_steps=200, on_success="continue", render_mode=None, render_port=8765)`
 
-`gymnasium.Env`. `locs`: spawn cells (default `DEFAULT_LOCS`); `on_success`: `"continue"` | `"terminate"`;
+`gymnasium.Env`. `locs`: spawn cells (default: the four corners); `start`: agent's start cell (default: centre `(H//2, W//2)`); `on_success`: `"continue"` | `"terminate"`;
 `render_mode`: `None` | `"human"` | `"ansi"` | `"rgb_array"`.
 
 ### Attributes
@@ -228,7 +231,7 @@ during training and evaluation; rendering is then limited to `render_fps` (10) f
 | `_info()`, `_ansi()`, `_referent(...)` | info dict; text rendering; primitives of one referent |
 
 Module-level: `c_goto(s, e, D, m, AG, PK, PICKED)`, `c_pickup(...)` (unbound conditions); constants `ACTIONS`,
-`BASE_PROPS`, `BASE_FEATS`, `DEFAULT_LOCS`.
+`BASE_PROPS`, `BASE_FEATS`.
 
 ## Reference: `MultitaskShapes`
 

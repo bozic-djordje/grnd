@@ -27,7 +27,6 @@ BASE_FEATS = [["small", "medium", "big", "huge"],
 ACTIONS = ["left", "right", "up", "down", "pickup", "drop", "noop"]
 LEFT, RIGHT, UP, DOWN, PICKUP, DROP, NOOP = range(7)
 MOVES = {LEFT: (0, -1), RIGHT: (0, 1), UP: (-1, 0), DOWN: (1, 0)}
-DEFAULT_LOCS = [(0, 4), (1, 1), (2, 3), (4, 0), (4, 4)]  # placeholder spawn cells
 
 # Rendering style and geometry follow deprecated/paperstyle.py. Only the base properties' first
 # 4 features are renderable; a referent with any other feature is drawn as a grey circle.
@@ -144,11 +143,12 @@ def _raster(prims, H, W, px=64, ss=3):
 class Shapes(gym.Env):
     metadata = {"render_modes": ["human", "ansi", "rgb_array"], "render_fps": 10}
 
-    def __init__(self, m=3, k=4, H=5, W=5, locs=None, start=(0, 0), feature_base=0,
+    def __init__(self, m=3, k=4, H=5, W=5, locs=None, start=None, feature_base=0,
                  max_steps=200, on_success="continue", render_mode=None, render_port=8765):
         self.m, self.k, self.H, self.W = m, k, H, W
-        self.locs = sorted(locs or DEFAULT_LOCS)  # referents indexed by row-first traversal
-        self.n_refs, self.start, self.feature_base = len(self.locs), tuple(start), feature_base
+        # default layout: one referent in each corner, agent in the centre (on 5x5 all referents are 4 moves away)
+        self.locs = sorted(locs or [(0, 0), (0, W - 1), (H - 1, 0), (H - 1, W - 1)])  # referents indexed row-first
+        self.n_refs, self.start, self.feature_base = len(self.locs), tuple(start or (H // 2, W // 2)), feature_base
         self.max_steps, self.on_success = max_steps, on_success
         self.render_mode, self.render_port, self.viewer = render_mode, render_port, None
         self.outer = self  # env whose meta()/frame() the viewer shows; a wrapper sets itself here
