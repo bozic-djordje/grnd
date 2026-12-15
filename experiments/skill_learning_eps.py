@@ -28,7 +28,7 @@ def greedy_return(agent, env):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--strategy", default="sufficient", choices=["sufficient", "anchored", "canonical"])
-    ap.add_argument("--agent", default="tabular", choices=["tabular", "dqn"])
+    ap.add_argument("--skill", default="tabular", choices=["tabular", "dqn"])
     ap.add_argument("--k", type=int, default=2)
     ap.add_argument("--m", type=int, default=2)
     ap.add_argument("--kappa", type=int, default=1, help="number of distractors: 1 (2x2 grid) or 3 (3x3 grid)")
@@ -56,7 +56,7 @@ def main():
         raise ValueError(f"kappa={args.kappa}: the total number of referents must be either 2 or 4, "
                          f"so kappa must be set to 1 or 3")
 
-    run_name = (f"{args.agent}_{args.strategy}_k_{args.k}_kappa_{args.kappa}_m{args.m}_rate_{args.rate}"
+    run_name = (f"{args.skill}_{args.strategy}_k_{args.k}_kappa_{args.kappa}_m{args.m}_rate_{args.rate}"
                 f"_{time.time_ns() // 1_000_000}")
     logger = ExperimentLogger(EXPERIMENT_NAME, run_name, args)
 
@@ -64,7 +64,7 @@ def main():
         "kappa": args.kappa,
         "m": args.m,
         "k": args.k,
-        "agent": args.agent
+        "skill": args.skill
     }
     vocab_size = args.m * args.k
 
@@ -76,7 +76,7 @@ def main():
     # one hidden layer as wide as the input. The tabular agent ignores observation_space and hidden_sizes.
     hidden_sizes = (spaces.flatdim(env.observation_space["state"]),)
     agent = MultiTaskAgent(action_space=env.action_space, ref=env.ref, spec=env.ref_spec, epsilon=epsilon,
-                           skill_type=args.agent, observation_space=env.observation_space, hidden_sizes=hidden_sizes)
+                           skill_type=args.skill, observation_space=env.observation_space, hidden_sizes=hidden_sizes)
     obs, _ = env.reset(seed=args.seed)
 
     # The target is dist actions away, so the best episode gets r=0 on the first dist - 1 steps and r=1 on every step after
@@ -117,7 +117,7 @@ def main():
             eps_per_ref.append(task_warmup + task_episode + 1)
 
         if truncated:
-            warmup_steps = agent.skill_library[obs["condition"]][u].batch_size if args.agent == "dqn" else 0
+            warmup_steps = agent.skill_library[obs["condition"]][u].batch_size if args.skill == "dqn" else 0
             # info["t"] is this episode's length, so task_step - info["t"] steps of the task came before it
             if task_step - info["t"] < warmup_steps:
                 task_warmup += 1
