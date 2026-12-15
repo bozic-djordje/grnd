@@ -41,6 +41,7 @@ class MultitaskShapes(gym.Wrapper):
         self.cond_access = cond_access
         self.rng = np.random.default_rng(seed)  # random conditions; layouts use the env's np_random
         self.referents = STRATEGIES[strategy](shapes.properties)
+        self.property_domains = shapes.property_domains  # feature -> features of its property (for symmetry-aware agents)
         text = lambda words: spaces.Text(max_length=max(map(len, words)), charset="".join(sorted(set("".join(words)))))
         obs = {"state": env.observation_space, "utterance": spaces.Tuple([text(shapes.vocab) for _ in range(shapes.m)])}
         if cond_access == "id":
