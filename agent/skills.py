@@ -1,3 +1,6 @@
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -6,11 +9,29 @@ from gymnasium import spaces
 from agent.utils import ReplayBuffer, q_network
 
 
-class TabularSkill:
-    def __init__(self, n_actions, gamma, lr=0.1):
+class Skill(ABC):
+    """The learner of one skill. q(s): action values in state s; update(...): learn from one transition."""
+
+    @abstractmethod
+    def q(self, s):
+        ...
+
+    @abstractmethod
+    def update(self, s, a, r, s_nxt, term):
+        ...
+
+
+@dataclass(frozen=True)
+class TabularConfig:
+    """Parameters of a TabularSkill."""
+    lr: float = 0.1
+
+
+class TabularSkill(Skill):
+    def __init__(self, n_actions, gamma, config=TabularConfig()):
         self.n_actions = n_actions
         self.gamma = gamma
-        self.lr = lr
+        self.lr = config.lr
         self.q_table = {}
 
     def q(self, s):
@@ -26,35 +47,46 @@ class TabularSkill:
         q_s[a] += self.lr * (q_target - q_s[a])
 
 
-class DQNSkill:
+@dataclass(frozen=True)
+class DQNConfig:
+    """Parameters of a DQNSkill. hidden_sizes: width of each hidden layer of the Q-network (see utils.q_network).
+    The defaults are CleanRL's dqn.py ones, except lr, batch_size and train_frequency (CleanRL: 2.5e-4, 128, 10),
+    set for this small environment."""
+    hidden_sizes: tuple = (120, 84)
+    lr: float = 1e-3
+    batch_size: int = 32
+    train_frequency: int = 1
+    target_network_frequency: int = 500
+    buffer_size: int = 10_000
+    tau: float = 1.0
+
+
+class DQNSkill(Skill):
     """One skill's deep Q-network, following CleanRL's dqn.py: the network trains on minibatches from a
     replay buffer, against a target network synced every target_network_frequency steps (tau=1: copied).
-    Training starts as soon as the buffer holds one batch (no warm-up phase, unlike CleanRL).
-    For this small environment lr, batch_size and train_frequency differ from CleanRL's (2.5e-4, 128, 10);
-    the other defaults are CleanRL's. The state goes into the network one-hot encoded: each factor
-    of the MultiDiscrete state_space becomes a block of nvec[j] indicators (gymnasium's spaces.flatten).
-    hidden_sizes: width of each hidden layer of the Q-network (see utils.q_network)."""
+    Training starts as soon as the buffer holds one batch (no warm-up phase, unlike CleanRL). Its parameters come
+    from a DQNConfig. The state goes into the network one-hot encoded: each factor
+    of the MultiDiscrete state_space becomes a block of nvec[j] indicators (gymnasium's spaces.flatten)."""
 
-    def __init__(self, n_actions, gamma, rng, state_space, hidden_sizes=(120, 84), lr=1e-3, buffer_size=10_000,
-                 batch_size=32, train_frequency=1, target_network_frequency=500, tau=1.0):
+    def __init__(self, n_actions, gamma, rng, state_space, config=DQNConfig()):
         self.state_space = state_space
         obs_dim = spaces.flatdim(state_space)
         self.gamma = gamma
-        self.batch_size = batch_size
-        self.train_frequency = train_frequency
-        self.target_network_frequency = target_network_frequency
-        self.tau = tau
+        self.batch_size = config.batch_size
+        self.train_frequency = config.train_frequency
+        self.target_network_frequency = config.target_network_frequency
+        self.tau = config.tau
         self.steps = 0
 
         # One draw from the agent's rng seeds both the weight initialisation and the buffer's sampling
         seed = int(rng.integers(2**31))
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed(seed)
-            self.q_network = q_network(obs_dim, n_actions, hidden_sizes)
-            self.target_network = q_network(obs_dim, n_actions, hidden_sizes)
+            self.q_network = q_network(obs_dim, n_actions, config.hidden_sizes)
+            self.target_network = q_network(obs_dim, n_actions, config.hidden_sizes)
         self.target_network.load_state_dict(self.q_network.state_dict())
-        self.optimizer = torch.optim.Adam(self.q_network.parameters(), lr=lr)
-        self.buffer = ReplayBuffer(buffer_size, obs_dim, rng=np.random.default_rng(seed))
+        self.optimizer = torch.optim.Adam(self.q_network.parameters(), lr=config.lr)
+        self.buffer = ReplayBuffer(config.buffer_size, obs_dim, rng=np.random.default_rng(seed))
 
     def _encode(self, s):
         return spaces.flatten(self.state_space, s)

@@ -1,7 +1,7 @@
 import numpy as np
 
 from agent.utils import Scheduler, ExponentialScheduler
-from agent.skills import TabularSkill, DQNSkill
+from agent.skills import TabularSkill, DQNSkill, TabularConfig, DQNConfig
 
 
 def intersective_grounding(dataset:list[tuple]) -> dict:
@@ -25,25 +25,22 @@ def intersective_grounding(dataset:list[tuple]) -> dict:
 
 
 class MultiTaskAgent:
-    def __init__(self, action_space, ref, spec, lr=0.1, gamma=0.9, epsilon=None, property_domains=None, seed=None,
-                 skill_type="tabular", observation_space=None, hidden_sizes=(120, 84)):
-        
-        if skill_type not in ("tabular", "dqn"):
-            raise ValueError(f'skill_type must be "tabular" or "dqn", got {skill_type!r}')
-        if skill_type == "dqn" and observation_space is None:
-            raise ValueError('skill_type="dqn" needs observation_space to size the network')
-        
+    def __init__(self, action_space, ref, spec, gamma=0.9, epsilon=None, property_domains=None, seed=None,
+                 skill_config=TabularConfig(), observation_space=None):
+        """skill_config: the kind of skill to make and its parameters, a TabularConfig or a DQNConfig (agent/skills.py)."""
+        if not isinstance(skill_config, (TabularConfig, DQNConfig)):
+            raise TypeError(f"skill_config must be a TabularConfig or a DQNConfig, got {type(skill_config).__name__}")
+        if isinstance(skill_config, DQNConfig) and observation_space is None:
+            raise ValueError("a DQNConfig needs observation_space to size the network")
+
         self.rng = np.random.default_rng(seed)
-        self._skill_type = skill_type
+        self._skill_config = skill_config
 
         self.actions = action_space
-        # Required only if skill_type is "dqn"
+        # Required only for DQN skills
         self.observation_space = observation_space
-        # Used only if skill_type is "dqn": width of each hidden layer of the Q-network
-        self.hidden_sizes = tuple(hidden_sizes)
         self.ref = ref
         self.spec = spec
-        self.lr = lr
         self.epsilon: Scheduler = epsilon if epsilon is not None else ExponentialScheduler(rate=0.999)
         self.gamma = gamma
 
@@ -74,10 +71,10 @@ class MultiTaskAgent:
         return self.rng.choice(np.flatnonzero(q == q.max()))
 
     def _make_skill(self):
-        if self._skill_type == "tabular":
-            return TabularSkill(n_actions=self.actions.n, gamma=self.gamma, lr=self.lr)
+        if isinstance(self._skill_config, TabularConfig):
+            return TabularSkill(n_actions=self.actions.n, gamma=self.gamma, config=self._skill_config)
         return DQNSkill(n_actions=self.actions.n, gamma=self.gamma, rng=self.rng,
-                        state_space=self.observation_space["state"], hidden_sizes=self.hidden_sizes)
+                        state_space=self.observation_space["state"], config=self._skill_config)
 
     def _select_skill(self, c, u) -> tuple:
         skills = self.skill_library.setdefault(c, {})
@@ -181,9 +178,11 @@ class MultiTaskAgent:
             self.epsilon.step()
         return action
 
-    def update(self, obs, a, obs_nxt, r, term):
+    def update(self, obs, a, obs_nxt, r, term, update_skill=True):
+        """update_skill=False: only update the grounding hypotheses; no skill is selected, made or updated."""
         ready = self._update_dataset_and_check_hypothesis(obs)
-        self._update_skill(obs, a, obs_nxt, r, term)
+        if update_skill:
+            self._update_skill(obs, a, obs_nxt, r, term)
         return ready
 
     def ground(self) -> dict:

@@ -4,6 +4,7 @@ import time
 from gymnasium import spaces
 from shapes.multitask_shapes import make_multitask_shapes
 from agent.agent import MultiTaskAgent
+from agent.skills import TabularConfig, DQNConfig
 from agent.utils import LinearScheduler
 from experiments.utils import ExperimentLogger
 
@@ -73,10 +74,13 @@ def main():
 
     epsilon = LinearScheduler(rate=args.rate, start=0.99, end=0.0001)
     # dqn: the network's input is the one-hot encoded state and its output one Q-value per action; in between,
-    # one hidden layer as wide as the input. The tabular agent ignores observation_space and hidden_sizes.
-    hidden_sizes = (spaces.flatdim(env.observation_space["state"]),)
+    # one hidden layer as wide as the input. The tabular agent ignores observation_space.
+    if args.skill == "dqn":
+        skill_config = DQNConfig(hidden_sizes=(spaces.flatdim(env.observation_space["state"]),))
+    else:
+        skill_config = TabularConfig()
     agent = MultiTaskAgent(action_space=env.action_space, ref=env.ref, spec=env.ref_spec, epsilon=epsilon,
-                           skill_type=args.skill, observation_space=env.observation_space, hidden_sizes=hidden_sizes)
+                           skill_config=skill_config, observation_space=env.observation_space)
     obs, _ = env.reset(seed=args.seed)
 
     # The target is dist actions away, so the best episode gets r=0 on the first dist - 1 steps and r=1 on every step after
