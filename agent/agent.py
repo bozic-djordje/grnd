@@ -179,8 +179,11 @@ class MultiTaskAgent:
         return action
 
     def update(self, obs, a, obs_nxt, r, term, update_skill=True):
-        """update_skill=False: only update the grounding hypotheses; no skill is selected, made or updated."""
-        ready = self._update_dataset_and_check_hypothesis(obs)
+        if not self.grounding_map:
+            ready = self._update_dataset_and_check_hypothesis(obs)
+        else:
+            ready = True
+        
         if update_skill:
             self._update_skill(obs, a, obs_nxt, r, term)
         return ready
