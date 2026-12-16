@@ -42,11 +42,10 @@ __all__ = ["use", "save", "DPI", "FIG_1COL", "OURS", "OTHERS", "other", "MODES",
 # Red and saddlebrown are the closest pair for protanopes, so keep a legend.
 OURS = "red"
 OTHERS = ["saddlebrown", "darksalmon"]
-# MODES: modes of one approach, none better than another.  Every pair stays apart
-# with normal and with colour-blind vision; the closest pair for protanopes,
-# darkorchid and blue, comes last so plots of up to three lines never use both.
-MODES = ["rosybrown", "midnightblue", "peru", "purple"]
-# MODES = ["midnightblue", "seagreen", "darkorchid", "blue"]   # previous choice
+# MODES: modes of one approach, none better than another.  Every pair stays well
+# apart with normal and with colour-blind vision (worst protan/deutan pair:
+# midnightblue and maroon).  Maroon is the brown furthest from saddlebrown.
+MODES = ["rosybrown", "midnightblue", "blueviolet", "maroon"]
 FRAME = "#2a2a2a"             # axes spines and ticks
 
 # ============================================================================
