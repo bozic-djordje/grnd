@@ -95,8 +95,12 @@ class DQNSkill(Skill):
         with torch.no_grad():
             return self.q_network(torch.as_tensor(self._encode(s), dtype=torch.float32)).numpy()
 
-    def update(self, s, a, r, s_nxt, term):
+    def store(self, s, a, r, s_nxt, term):
+        """Adds the transition to the replay buffer without learning from it (update does both)."""
         self.buffer.add(self._encode(s), a, r, self._encode(s_nxt), term)
+
+    def update(self, s, a, r, s_nxt, term):
+        self.store(s, a, r, s_nxt, term)
         self.steps += 1
         if len(self.buffer) < self.batch_size:
             return

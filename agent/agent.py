@@ -234,5 +234,10 @@ class TaskConditionalAgent:
             self.epsilon.step()
         return action
 
-    def update(self, obs, a, obs_nxt, r, term):
-        self.nnet.update(s=self._input(obs), a=a, r=r, s_nxt=self._input(obs_nxt), term=term)
+    def update(self, obs, a, obs_nxt, r, term, update_policy=True):
+        """update_policy=False: only store the transition in the replay buffer (warm-up), with no gradient step."""
+        s, s_nxt = self._input(obs), self._input(obs_nxt)
+        if update_policy:
+            self.nnet.update(s=s, a=a, r=r, s_nxt=s_nxt, term=term)
+        else:
+            self.nnet.store(s=s, a=a, r=r, s_nxt=s_nxt, term=term)
