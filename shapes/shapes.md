@@ -88,10 +88,17 @@ cell (2, 2), so that every referent is four moves away from the start. For other
 layout is likewise one referent per corner and the agent at $(\lfloor H/2 \rfloor, \lfloor W/2 \rfloor)$;
 `locs` and `start` override it. Cells stay fixed for the lifetime of the environment. At every reset the features of each referent
 are sampled uniformly and independently, which amounts to sampling with replacement from all $k^m$
-referents, so that duplicate referents may occur. Features do not change within an episode, that is, referents are immutable. When $m > 3$ the additional properties are named `prt_4`, `prt_5`, …, and when
-$k > 4$ every property receives placeholder feature names of the form `ftr_{p}_{f}`, both indices counted
-from 1. Placeholder features have no visual form, so any referent that carries one is drawn as a grey
-circle.
+referents, so that duplicate referents may occur. Features do not change within an episode, that is, referents are immutable. Properties and their feature names are
+taken from a ranked list of 20 properties with 8 words each (`PROPERTIES` in `shapes.py`): size, colour, shape,
+material, pattern, texture, finish, brightness, transparency, edge, age, condition, hardness, fill, temperature,
+moisture, motion, sound, smell, taste. The $m$ properties are always shape, the noun of every utterance, and the
+$m - 1$ highest-ranked others, in rank order: $m = 1$ gives shape, $m = 2$ size and shape, $m = 3$ size, colour
+and shape, $m = 4$ adds material, and so on. Property $p$ takes the first $k$ words of its list. Every word is
+unique and is a single lowercase GloVe token. When $m > 20$ the additional properties are named `prt_21`,
+`prt_22`, …, and when $k > 8$, or for a `prt_*` property, the missing feature names are placeholders of the form
+`ftr_{p}_{f}`, both indices counted from 1. Only size, colour and shape with their first four features have a
+visual form, so any referent that carries another feature, and every referent when $m < 3$, is drawn as a
+grey circle.
 
 ## Actions and Dynamics
 
@@ -232,8 +239,8 @@ during training and evaluation; rendering is then limited to `render_fps` (10) f
 | `_ref_at(s, l)`, `_held(s)` | referent at loc `l`; held referent |
 | `_info()`, `_ansi()`, `_referent(...)` | info dict; text rendering; primitives of one referent |
 
-Module-level: `c_goto(s, e, D, m, AG, PK, PICKED)`, `c_pickup(...)` (unbound conditions); constants `ACTIONS`,
-`BASE_PROPS`, `BASE_FEATS`.
+Module-level: `c_goto(s, e, D, m, AG, PK, PICKED)`, `c_pickup(...)` (unbound conditions); `property_names(m)`
+(the env's $m$ properties); constants `ACTIONS`, `PROPERTIES` (ranked property → its 8 ranked words).
 
 ## Reference: `MultitaskShapes`
 

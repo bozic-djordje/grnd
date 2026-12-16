@@ -20,10 +20,42 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
-BASE_PROPS = ["size", "colour", "shape"]
-BASE_FEATS = [["small", "medium", "big", "huge"],
-              ["red", "green", "blue", "yellow"],
-              ["square", "triangle", "circle", "diamond"]]
+# Properties and their feature names (words), ranked. Properties: by how directly they describe a visible object.
+# Words: the first 4 are the most common and distinct (k <= 4), the next 4 extend a property to k = 8. Every word
+# is unique (intersective grounding needs it) and is a single lowercase GloVe token.
+PROPERTIES = {
+    "size":         ["small", "medium", "big", "huge", "tiny", "large", "giant", "miniature"],
+    "colour":       ["red", "green", "blue", "yellow", "orange", "purple", "pink", "brown"],
+    "shape":        ["square", "triangle", "circle", "diamond", "rectangle", "oval", "hexagon", "star"],
+    "material":     ["wooden", "metal", "glass", "plastic", "stone", "rubber", "leather", "paper"],
+    "pattern":      ["striped", "dotted", "checkered", "floral", "spotted", "plaid", "zigzag", "plain"],
+    "texture":      ["smooth", "rough", "fuzzy", "bumpy", "sticky", "silky", "scaly", "prickly"],
+    "finish":       ["shiny", "matte", "sparkly", "iridescent", "glossy", "dull", "glittery", "polished"],
+    "brightness":   ["dark", "bright", "pale", "vivid", "faded", "neon", "pastel", "glowing"],
+    "transparency": ["transparent", "opaque", "translucent", "cloudy", "clear", "frosted", "tinted", "mirrored"],
+    "edge":         ["sharp", "blunt", "jagged", "rounded", "pointy", "curved", "angular", "serrated"],
+    "age":          ["new", "old", "antique", "futuristic", "ancient", "modern", "vintage", "retro"],
+    "condition":    ["clean", "dirty", "broken", "rusty", "dusty", "cracked", "damaged", "pristine"],
+    "hardness":     ["soft", "hard", "flexible", "brittle", "rigid", "squishy", "firm", "bendy"],
+    "fill":         ["empty", "full", "hollow", "solid", "inflated", "deflated", "stuffed", "padded"],
+    "temperature":  ["hot", "cold", "warm", "cool", "icy", "boiling", "lukewarm", "chilly"],
+    "moisture":     ["wet", "dry", "damp", "soggy", "moist", "soaked", "dripping", "drenched"],
+    "motion":       ["spinning", "rolling", "bouncing", "floating", "wobbling", "sliding", "swinging", "vibrating"],
+    "sound":        ["loud", "silent", "squeaky", "buzzing", "quiet", "noisy", "rattling", "humming"],
+    "smell":        ["fragrant", "smelly", "musty", "odorless", "scented", "stinky", "perfumed", "aromatic"],
+    "taste":        ["sweet", "sour", "salty", "bitter", "spicy", "savory", "bland", "tangy"],
+}
+
+
+def property_names(m):
+    """The m properties of an env: shape (the noun of every utterance) and the m - 1 highest-ranked others, in
+    rank order (m=1: shape; m=2: size, shape; m=3: size, colour, shape; m=4: ..., shape, material). Past the
+    ranked ones, placeholders prt_21, prt_22, ..."""
+    others = [p for p in PROPERTIES if p != "shape"][:m - 1]
+    named = [p for p in PROPERTIES if p == "shape" or p in others]
+    return named + [f"prt_{p + 1}" for p in range(len(named), m)]
+
+
 ACTIONS = ["left", "right", "up", "down", "pickup", "drop", "noop"]
 LEFT, RIGHT, UP, DOWN, PICKUP, DROP, NOOP = range(7)
 MOVES = {LEFT: (0, -1), RIGHT: (0, 1), UP: (-1, 0), DOWN: (1, 0)}
@@ -158,9 +190,9 @@ class Shapes(gym.Env):
         self.UNPICKED, self.PICKED, self.F0 = H * W, H * W + 1, H * W + 2
 
         # feature names (words) and features: code[p, f] = feature of the f-th name of property p
-        self.prop_names = [BASE_PROPS[p] if p < 3 else f"prt_{p + 1}" for p in range(m)]
-        self.feat_names = [[BASE_FEATS[p][f] if p < 3 and f < 4 else f"ftr_{p + 1}_{f + 1}"
-                            for f in range(k)] for p in range(m)]           # Y_i per property
+        self.prop_names = property_names(m)
+        self.feat_names = [[words[f] if f < len(words) else f"ftr_{p + 1}_{f + 1}" for f in range(k)]
+                           for p, words in enumerate(PROPERTIES.get(n, []) for n in self.prop_names)]  # Y_i per property
         rng = np.random.default_rng(feature_base)
         perms = [rng.permutation(k) if feature_base else np.arange(k) for _ in range(m)]
         self.code = np.array([[self.F0 + feature_base * m * k + p * k + perms[p][f] for f in range(k)]
@@ -170,6 +202,7 @@ class Shapes(gym.Env):
         # feature -> all features of its property (itself included), in feature-name order
         self.property_domains = {v: tuple(feats) for feats in self.properties for v in feats}
         self.vocab = [w for names in self.feat_names for w in names]       # vocabulary V
+        assert len(set(self.vocab)) == len(self.vocab), "a word names two features"
         self.meaning = {self.feat_names[p][f]: int(self.code[p, f])         # semantic map mu
                         for p in range(m) for f in range(k)}
         self.encoding = {self.prop_names[p]: {self.feat_names[p][f]: int(self.code[p, f])
