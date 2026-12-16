@@ -1,6 +1,7 @@
 # project
 deprecated/
-experiments/run_skill_learning_eps.py
+experiments/sweep_skill_learning_eps.py
+experiments/sweep_skill_learning_return.py
 
 # python
 __pycache__/

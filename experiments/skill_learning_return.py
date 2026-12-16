@@ -1,22 +1,21 @@
 import numpy as np
 import argparse
-import time
+from datetime import datetime
 import torch
 from gymnasium import spaces
 from shapes.multitask_shapes import make_multitask_shapes
-from agent.agent import MultiTaskAgent
+from agent.agent import MultiTaskAgent, TaskConditionalAgent
+from agent.language import BagOfWords, load_word_vectors
 from agent.skills import DQNConfig
 from agent.utils import LinearScheduler
-from experiments.utils import ExperimentLogger
+from experiments.utils import ExperimentLogger, TORCH_THREADS
 
 
 EXPERIMENT_NAME = "generalisation_via_grounding"
+AGENTS = ["symmetry-aware", "multi-task", "task-conditional-scratch", "task-conditional-glove"]
 EVAL_EPISODES = 100         # greedy episodes per evaluation of a task
 RANDOM_TASKS = 10           # random canonical tasks per random-task evaluation
 RANDOM_TASK_EPISODES = 10   # greedy episodes on each of them
-# PyTorch threads per run. The default (one per physical core, 24 here) makes concurrent runs fight over the cores;
-# 8 lets up to three runs share them.
-TORCH_THREADS = 8
 
 
 def greedy_episode(agent, env, max_steps):
@@ -73,13 +72,68 @@ def evaluate_task(agent, env, eval_env, random_task_rng, logger, episode, start_
     return ret, steps
 
 
-def main():
+def grounding_phase(agent, env, seed, logger):
+    
+    obs, _ = env.reset(seed=seed)
+    rng = np.random.default_rng(seed)
+    grounding_eps_per_ref = []  # episodes each task took until its referent was recovered
+    task_episode, recovered, tasks_exhausted = 0, False, False
+
+    while not tasks_exhausted:
+        a = rng.integers(env.action_space.n)
+        obs_nxt, r, terminated, truncated, _ = env.step(a)
+        recovered |= agent.update(obs, a, obs_nxt, r, terminated, update_skill=False)
+        obs = obs_nxt
+
+        if terminated or truncated:
+            task_episode += 1
+            try:
+                if recovered:
+                    grounding_eps_per_ref.append(task_episode)
+                    task_episode, recovered = 0, False
+                    env.next_task()
+                obs, _ = env.reset()
+            except StopIteration:
+                tasks_exhausted = True
+
+    sm = agent.ground()
+    assert sm == env.export_meaning_ground_truth()
+    print(f"Grounded {len(sm)} words from {len(grounding_eps_per_ref)} referents in {sum(grounding_eps_per_ref)} "
+          f"episodes ({np.mean(grounding_eps_per_ref):.2f} per referent). Grounding verified.")
+    logger.scalar("grounding/episodes", np.sum(grounding_eps_per_ref), 0)
+    logger.scalar("grounding/stopping_time", np.mean(grounding_eps_per_ref), 0)
+
+
+def warmup_phase(agent, env, n_tasks, episodes_per_task, seed, logger):
+    """Fills the task-conditional agent's replay buffer before it learns: for each of the first n_tasks tasks, it plays
+    episodes_per_task episodes uniformly at random and stores every transition without learning from it (update with
+    update_policy=False: no gradient step; epsilon is not touched). Logged as warmup/transitions."""
+    rng = np.random.default_rng(seed)
+    transitions = 0
+    for task in range(n_tasks):
+        if task > 0:
+            env.next_task()  # takes effect at the next reset
+        for episode in range(episodes_per_task):
+            obs, _ = env.reset(seed=seed if task == episode == 0 else None)
+            done = False
+            while not done:
+                a = rng.integers(env.action_space.n)
+                obs_nxt, r, terminated, truncated, _ = env.step(a)
+                agent.update(obs, a, obs_nxt, r, terminated, update_policy=False)
+                obs, done, transitions = obs_nxt, terminated or truncated, transitions + 1
+    print(f"Warm-up: {transitions} transitions of random play from {n_tasks} tasks stored; the replay buffer holds "
+          f"{len(agent.nnet.buffer)} of them.")
+    logger.scalar("warmup/transitions", transitions, 0)
+
+
+def main(argv=None):
+    """argv: the command-line arguments, as a list of strings (default: sys.argv's)."""
     torch.set_num_threads(TORCH_THREADS)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--strategy", default="sufficient", choices=["sufficient", "anchored", "canonical"])
-    ap.add_argument("--agent", default="symmetry-aware", choices=["symmetry-aware", "multi-task", "task-conditional"])
-    ap.add_argument("--k", type=int, default=4)
-    ap.add_argument("--m", type=int, default=10)
+    ap.add_argument("--agent", default="symmetry-aware", choices=AGENTS)
+    ap.add_argument("--k", type=int, default=8)
+    ap.add_argument("--m", type=int, default=20)
     ap.add_argument("--max-steps", type=int, default=20, help="episode length")
     ap.add_argument("--episodes-per-task", type=int, default=None, help="number of episodes each task is kept")
     ap.add_argument("--seed", type=int, default=0)
@@ -90,20 +144,28 @@ def main():
                     help="environment steps per gradient step")
     ap.add_argument("--target-network-frequency", type=int, default=DQNConfig.target_network_frequency,
                     help="environment steps per target network update")
+    ap.add_argument("--buffer-size", type=int, default=DQNConfig.buffer_size,
+                    help="replay buffer capacity, in transitions (one buffer per skill)")
+    ap.add_argument("--warmup-tasks", type=int, default=0,
+                    help="task-conditional agents only: before learning, fill the replay buffer with the transitions of "
+                         "episodes_per_task episodes of random play in each of the first N tasks (default: 0, none)")
     ap.add_argument("--evals-per-task", type=int, default=10,
                     help="about how many times each task is evaluated, its start and its end included")
-    args = ap.parse_args()
+    ap.add_argument("--dir", default=None,
+                    help=f"name of a folder in experiments/results/{EXPERIMENT_NAME} to log the run in (default: none, "
+                         f"the run goes in experiments/results/{EXPERIMENT_NAME}/runs)")
+    args = ap.parse_args(argv)
     if args.evals_per_task < 2:
         ap.error("--evals-per-task must be at least 2: the start and the end of each task")
+    if args.warmup_tasks < 0 or (args.warmup_tasks and not args.agent.startswith("task-conditional")):
+        ap.error("--warmup-tasks must be 0 or more, and only task-conditional agents warm up")
 
-    # every parameter except evals_per_task
+    # every parameter except evals_per_task (and warmup_tasks when 0, as in runs from before it existed)
     run_name = (f"{args.agent}_{args.strategy}_k_{args.k}_m_{args.m}_max_steps_{args.max_steps}_seed_{args.seed}"
                 f"_lr_{args.learning_rate}_batch_{args.batch_size}"
-                f"_tr_fr_{args.train_frequency}_target_fr_{args.target_network_frequency}"
-                f"_{time.time_ns() // 1_000_000}")
-    # Every result goes to TensorBoard, against the number of training episodes played so far; the arguments are
-    # logged there as a text table.
-    logger = ExperimentLogger(EXPERIMENT_NAME, run_name, args)
+                f"_train_fr_{args.train_frequency}_target_fr_{args.target_network_frequency}_buffer_{args.buffer_size}"
+                + (f"_warmup_{args.warmup_tasks}" if args.warmup_tasks else "")
+                + "_" + datetime.now().strftime("%H_%M_%S_%f")[:-3])  # hh_mm_ss_ms
     vocab_size = args.m * args.k
 
     if args.episodes_per_task is None:
@@ -112,68 +174,54 @@ def main():
     else:
         episodes_per_task = args.episodes_per_task
     train_env = make_multitask_shapes(strategy=args.strategy, episodes_per_task=None, seed=args.seed, m=args.m, k=args.k, max_steps=args.max_steps)
+    if args.warmup_tasks > len(train_env.referents):
+        ap.error(f"--warmup-tasks is at most the number of tasks, {len(train_env.referents)}")
+
+    # Every result goes to TensorBoard, against the number of training episodes played so far; the arguments are
+    # logged there as a text table.
+    logger = ExperimentLogger(EXPERIMENT_NAME if args.dir is None else f"{EXPERIMENT_NAME}/{args.dir}", run_name, args)
 
     rate = episodes_per_task * args.max_steps * 0.8
     epsilon = LinearScheduler(rate=rate, start=0.8, end=0.01)
 
-    # dqn: the network's input is the one-hot encoded state and its output one Q-value per action; in between,
-    # two hidden layers as wide as the input.
-    hidden_sizes = (spaces.flatdim(train_env.observation_space["state"]), spaces.flatdim(train_env.observation_space["state"]))
-    skill_config = DQNConfig(hidden_sizes=hidden_sizes, lr=args.learning_rate, batch_size=args.batch_size,
-                             train_frequency=args.train_frequency, target_network_frequency=args.target_network_frequency)
-    if args.agent == "symmetry-aware":
-        agent = MultiTaskAgent(action_space=train_env.action_space, property_domains=train_env.property_domains, ref=train_env.ref, spec=train_env.ref_spec, epsilon=epsilon, skill_config=skill_config, observation_space=train_env.observation_space)
-    elif args.agent == "multi-task":
-        agent = MultiTaskAgent(action_space=train_env.action_space, ref=train_env.ref, spec=train_env.ref_spec, epsilon=epsilon, skill_config=skill_config, observation_space=train_env.observation_space)
+    if args.agent in {"symmetry-aware", "multi-task"}:
+        hidden_sizes = (spaces.flatdim(train_env.observation_space["state"]), spaces.flatdim(train_env.observation_space["state"]))
+        skill_config = DQNConfig(hidden_sizes=hidden_sizes, lr=args.learning_rate, batch_size=args.batch_size,
+                             train_frequency=args.train_frequency, target_network_frequency=args.target_network_frequency,
+                             buffer_size=args.buffer_size)
+        property_domains=train_env.property_domains if args.agent == "symmetry-aware" else None
+        
+        agent = MultiTaskAgent(action_space=train_env.action_space, property_domains=property_domains, ref=train_env.ref, spec=train_env.ref_spec, epsilon=epsilon, seed=args.seed, skill_config=skill_config, observation_space=train_env.observation_space)
+    
+    else:
+        # task-conditional-scratch learns its word embeddings; task-conditional-glove gets frozen GloVe ones
+        word_vectors = load_word_vectors() if args.agent == "task-conditional-glove" else None
+        encoder = BagOfWords(train_env.unwrapped.vocab, list(train_env.unwrapped.conditions), word_vectors)
 
-    obs, _ = train_env.reset(seed=args.seed)
+        # both hidden layers as wide as the network's input, the joint [one-hot s ; f(u, c)]
+        input_dim = spaces.flatdim(train_env.observation_space["state"]) + encoder.dim
+        hidden_sizes = (input_dim, input_dim)
+        skill_config = DQNConfig(hidden_sizes=hidden_sizes, lr=args.learning_rate, batch_size=args.batch_size,
+                                train_frequency=args.train_frequency, target_network_frequency=args.target_network_frequency,
+                                buffer_size=args.buffer_size)
 
-    # GROUNDING PHASE #############################################################################################
-    # The agent acts uniformly at random and only grounds language (update_skill=False): no skill
-    # is made or updated and nothing is stored. As in referent_recovery_eps, a task is played until its referent is
-    # recovered, then the next task starts; here in whole episodes. The epsilon schedule is not touched.
-    rng = np.random.default_rng(args.seed)
-    grounding_eps_per_ref = []  # episodes each task took until its referent was recovered
-    task_episode, recovered, tasks_exhausted = 0, False, False
+        agent = TaskConditionalAgent(action_space=train_env.action_space, observation_space=train_env.observation_space, encoder=encoder, epsilon=epsilon, seed=args.seed, skill_config=skill_config)
 
-    while not tasks_exhausted:
-        a = rng.integers(train_env.action_space.n)
-        obs_nxt, r, terminated, truncated, _ = train_env.step(a)
-        recovered |= agent.update(obs, a, obs_nxt, r, terminated, update_skill=False)
-        obs = obs_nxt
-
-        if terminated or truncated:
-            task_episode += 1
-            try:
-                if recovered:
-                    grounding_eps_per_ref.append(task_episode)
-                    task_episode, recovered = 0, False
-                    train_env.next_task()
-                obs, _ = train_env.reset()
-            except StopIteration:
-                tasks_exhausted = True
-
-    sm = agent.ground()
-    assert sm == train_env.export_meaning_ground_truth()
-    print(f"Grounded {len(sm)} words from {len(grounding_eps_per_ref)} referents in {sum(grounding_eps_per_ref)} "
-          f"episodes ({np.mean(grounding_eps_per_ref):.2f} per referent). Grounding verified.")
-    logger.scalar("grounding/episodes", np.sum(grounding_eps_per_ref), 0)
-    logger.scalar("grounding/stopping_time", np.mean(grounding_eps_per_ref), 0)
-
-    # END OF THE GROUNDING PHASE ##################################################################################
+    
+    if isinstance(agent, MultiTaskAgent):
+        # EXPLICIT GROUNDING PHASE ####################################################################################
+        # MultiTask agents ground language explicitly, as defined in the paper.
+        # TaskConditional agents ground language implicitly, with no separate grounding phase.
+        grounding_phase(agent, train_env, args.seed, logger)
+    elif args.warmup_tasks:
+        # WARM-UP PHASE ###############################################################################################
+        # Task-conditional agents only, with --warmup-tasks N > 0: the replay buffer starts with the transitions of
+        # episodes_per_task episodes of random play in each of the first N tasks. It is played on this
+        # env, as the grounding phase is; learning then starts on a fresh one.
+        warmup_phase(agent, train_env, args.warmup_tasks, episodes_per_task, args.seed, logger)
+    
 
     # LEARNING PHASE ##############################################################################################
-    # Tasks follow the strategy's order and change every episodes_per_task episodes: env switches them itself in
-    # reset() and raises StopIteration after the last one. Epsilon restarts with every task.
-    # Evaluations, each a mean over greedy episodes, logged against the number of training episodes so far:
-    #   per_task/*     the current task, EVAL_EPISODES episodes: at the start of the task, every eval_interval of its
-    #                  episodes, and at its end. At a task change the end of one task and the start of the next share
-    #                  the same step.
-    #   zero_shot/*    the start-of-task evaluation again, from the second task on (once a skill has been trained)
-    #   random_task/*  RANDOM_TASKS tasks drawn from the canonical set, RANDOM_TASK_EPISODES episodes each, at the
-    #                  start of every task from the second on
-    # Per-task evaluations run on eval_env, a separate env that follows env's task, so that they neither use up the
-    # task's episodes nor draw from the training layouts. Each random-task evaluation gets a fresh env of its own.
     train_env = make_multitask_shapes(strategy=args.strategy, episodes_per_task=episodes_per_task, seed=args.seed, m=args.m, k=args.k, max_steps=args.max_steps)
     n_tasks = len(train_env.referents)
     eval_interval = max(1, episodes_per_task // (args.evals_per_task - 1))

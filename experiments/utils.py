@@ -12,6 +12,10 @@ from pathlib import Path
 import numpy as np
 
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
+# PyTorch threads per experiment run. PyTorch's default (one per physical core, 24 here) makes concurrent runs fight
+# over the cores, and gains little on networks this small: one per run lets many runs (e.g. parallel sweeps) share them.
+# The other libraries' thread pools are limited in experiments/__init__.py.
+TORCH_THREADS = 1
 
 
 def _to_builtin(o):

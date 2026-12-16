@@ -24,7 +24,8 @@ OURS = "symmetry-aware"
 # --agent of experiments.skill_learning_return -> legend name; the order fixes the other agents' colours
 AGENT_NAMES = {"symmetry-aware": "relabelling agent",
                "multi-task": "naive agent",
-               "task-conditional": "goal-conditioned agent"}
+               "task-conditional-scratch": "goal-conditioned agent (scratch)",
+               "task-conditional-glove": "goal-conditioned agent (GloVe)"}
 
 
 def thousands(x, _pos):

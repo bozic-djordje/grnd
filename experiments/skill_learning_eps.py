@@ -1,12 +1,13 @@
 import numpy as np
 import argparse
-import time
+from datetime import datetime
+import torch
 from gymnasium import spaces
 from shapes.multitask_shapes import make_multitask_shapes
 from agent.agent import MultiTaskAgent
 from agent.skills import TabularConfig, DQNConfig
 from agent.utils import LinearScheduler
-from experiments.utils import ExperimentLogger
+from experiments.utils import ExperimentLogger, TORCH_THREADS
 
 
 EXPERIMENT_NAME = "learning_and_grounding"
@@ -27,6 +28,7 @@ def greedy_return(agent, env):
 
 
 def main():
+    torch.set_num_threads(TORCH_THREADS)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--strategy", default="sufficient", choices=["sufficient", "anchored", "canonical"])
     ap.add_argument("--skill", default="tabular", choices=["tabular", "dqn"])
@@ -58,7 +60,7 @@ def main():
                          f"so kappa must be set to 1 or 3")
 
     run_name = (f"{args.skill}_{args.strategy}_k_{args.k}_kappa_{args.kappa}_m{args.m}_rate_{args.rate}"
-                f"_{time.time_ns() // 1_000_000}")
+                "_" + datetime.now().strftime("%H_%M_%S_%f")[:-3])  # hh_mm_ss_ms
     logger = ExperimentLogger(EXPERIMENT_NAME, run_name, args)
 
     experiment_record = {
