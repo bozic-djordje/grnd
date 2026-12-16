@@ -1,4 +1,5 @@
 import numpy as np
+from gymnasium import spaces
 
 from agent.utils import Scheduler, ExponentialScheduler
 from agent.skills import TabularSkill, DQNSkill, TabularConfig, DQNConfig
@@ -192,3 +193,46 @@ class MultiTaskAgent:
         self.grounding_map = intersective_grounding(self.dataset)
         self.grounding_map_inv = {ftr: w for w, ftr in self.grounding_map.items()}
         return self.grounding_map
+
+
+class TaskConditionalAgent:
+    def __init__(self, action_space, observation_space, encoder, gamma=0.9, epsilon=None, seed=None,
+                 skill_config=DQNConfig()):
+        """A policy pi(a | s, u, c) for every task: one DQNSkill over the state and the encoding f(u, c) of the
+        utterance u and condition c. encoder: f, a BagOfWords (agent/language.py) or any callable
+        (utterance, condition) -> vector with the vector's length in .dim. The network receives the one-hot state
+        followed by f(u, c) (spaces.flatten of a Dict space). It does not ground language."""
+        self.rng = np.random.default_rng(seed)
+        self.actions = action_space
+        self.encoder = encoder
+        self.epsilon: Scheduler = epsilon if epsilon is not None else ExponentialScheduler(rate=0.999)
+        self.gamma = gamma
+        self.greedy_mode = False
+
+        input_space = spaces.Dict({"state": observation_space["state"],
+                                   "task": spaces.Box(-np.inf, np.inf, (encoder.dim,), np.float32)})
+        self.nnet = DQNSkill(n_actions=action_space.n, gamma=gamma, rng=self.rng, state_space=input_space,
+                              config=skill_config)
+
+    def _input(self, obs):
+        return {"state": obs["state"], "task": self.encoder(obs["utterance"], obs["condition"])}
+
+    def _random_argmax(self, a_vals):
+        q = np.asarray(a_vals)
+        return self.rng.choice(np.flatnonzero(q == q.max()))
+
+    def reset_epsilon(self):
+        self.epsilon.reset()
+
+    def select_action(self, obs):
+        if not self.greedy_mode and self.rng.random() < self.epsilon.current:
+            action = self.rng.integers(self.actions.n)
+        else:
+            action = self._random_argmax(a_vals=self.nnet.q(self._input(obs)))
+
+        if not self.greedy_mode:
+            self.epsilon.step()
+        return action
+
+    def update(self, obs, a, obs_nxt, r, term):
+        self.nnet.update(s=self._input(obs), a=a, r=r, s_nxt=self._input(obs_nxt), term=term)
