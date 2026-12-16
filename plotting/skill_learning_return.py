@@ -19,7 +19,9 @@ EXPERIMENT_NAME = "generalisation_via_grounding"
 PLOTS = ["per_task", "zero_shot", "random_task"]
 # TensorBoard tag suffix -> axis label
 METRICS = {"return": "episode return", "steps_to_goal": "steps to goal"}
-# --agent of experiments.skill_learning_return -> legend name
+# our approach: the symmetry-aware agent (Algorithm 2); it is red and first in the legend
+OURS = "symmetry-aware"
+# --agent of experiments.skill_learning_return -> legend name; the order fixes the other agents' colours
 AGENT_NAMES = {"symmetry-aware": "relabelling agent",
                "multi-task": "naive agent",
                "task-conditional": "goal-conditioned agent"}
@@ -50,6 +52,11 @@ def main():
         folder = found[0]
 
     runs = [(run_dir, *load_tensorboard(run_dir)) for run_dir in tensorboard_runs(folder)]  # (folder, scalars, args)
+    # colour by agent: ours red, the others brown and salmon; ours first in the legend
+    others = [a for a in AGENT_NAMES if a != OURS]
+    others += sorted({a.get("agent", "") for _, _, a in runs} - set(others) - {OURS})
+    agent_colour = {OURS: ps.OURS, **{a: ps.other(i) for i, a in enumerate(others)}}
+    runs.sort(key=lambda run: ([OURS] + others).index(run[2].get("agent", "")))
     # legend: the agent's name; runs that share an agent are told apart by their seed
     names = [AGENT_NAMES.get(run_args.get("agent"), run_args.get("agent", run_dir.name)) for run_dir, _, run_args in runs]
     labels = [f"{n} (seed {run_args.get('seed')})" if names.count(n) > 1 else n for n, (_, _, run_args) in zip(names, runs)]
@@ -73,10 +80,11 @@ def main():
             fig, ax = plt.subplots(figsize=ps.FIG_1COL)
             for x in changes:
                 ax.axvline(x, color="0.75", linewidth=0.5, linestyle=":", zorder=0)
-            for i, ((_, scalars, _), label) in enumerate(zip(runs, labels)):
+            for (_, scalars, run_args), label in zip(runs, labels):
                 if tag in scalars:
                     steps, values = scalars[tag]
-                    ax.plot(steps, values, color=ps.colour(i), label=label)
+                    ax.plot(steps, values, color=agent_colour[run_args.get("agent", "")],
+                            label=label)
             ax.set_xlabel("training episodes")
             ax.xaxis.set_major_formatter(FuncFormatter(thousands))
             ax.set_ylabel(METRICS[metric])

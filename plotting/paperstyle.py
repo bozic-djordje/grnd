@@ -11,7 +11,9 @@ Typical use
 
     ps.use(scale=0.85)
     fig, ax = plt.subplots(figsize=ps.FIG_1COL)
-    ax.plot(x, y)                              # colours come from the cycle
+    ax.plot(x, y, color=ps.OURS)               # ours vs theirs: ours is red
+    ax.plot(x, z, color=ps.other(0))           # the others: brown, salmon
+    ax.plot(x, w, color=ps.colour(0))          # modes of one approach
     ps.save(fig, "plotting/figures/name.png")
 """
 from __future__ import annotations
@@ -25,13 +27,26 @@ from matplotlib.ticker import (Locator, LogFormatterMathtext, MultipleLocator,
                                NullFormatter)
 from matplotlib.transforms import Bbox
 
-__all__ = ["use", "save", "DPI", "FIG_1COL", "PLOT_CYCLE", "colour",
+__all__ = ["use", "save", "DPI", "FIG_1COL", "OURS", "OTHERS", "other", "MODES", "colour",
            "step_axis", "log2_axis", "place_legend"]
 
 # ============================================================================
 # 1.  Colours
 # ============================================================================
-PLOT_CYCLE = ["saddlebrown", "red", "mediumblue", "darkmagenta"]
+# Two palettes, chosen by what a plot compares.  Both were checked with the
+# OKLab distance tests of a colour-blindness validator (Machado 2009 protan /
+# deutan simulation, every pair of colours).
+#
+# Our result against others': red is reserved for our approach, in every
+# figure; the others are brown and salmon (never red, however many there are).
+# Red and saddlebrown are the closest pair for protanopes, so keep a legend.
+OURS = "red"
+OTHERS = ["saddlebrown", "darksalmon"]
+# MODES: modes of one approach, none better than another.  Every pair stays apart
+# with normal and with colour-blind vision; the closest pair for protanopes,
+# darkorchid and blue, comes last so plots of up to three lines never use both.
+MODES = ["rosybrown", "midnightblue", "peru", "purple"]
+# MODES = ["midnightblue", "seagreen", "darkorchid", "blue"]   # previous choice
 FRAME = "#2a2a2a"             # axes spines and ticks
 
 # ============================================================================
@@ -88,15 +103,20 @@ def use(dpi: float | None = None, scale: float = 1.0):
         "xtick.minor.size": 2.0 * scale,
         "ytick.minor.size": 2.0 * scale,
     })
-    mpl.rcParams["axes.prop_cycle"] = mpl.cycler(color=PLOT_CYCLE)
+    mpl.rcParams["axes.prop_cycle"] = mpl.cycler(color=MODES)
     mpl.rcParams["figure.dpi"] = d
     mpl.rcParams["savefig.dpi"] = d
     return mpl.rcParams
 
 
 def colour(i: int) -> str:
-    """Colour of the i-th series, wrapping around the palette."""
-    return PLOT_CYCLE[i % len(PLOT_CYCLE)]
+    """Colour of the i-th mode (MODES), wrapping around the palette."""
+    return MODES[i % len(MODES)]
+
+
+def other(i: int) -> str:
+    """Colour of the i-th approach that is not ours (OTHERS), wrapping around them; never red."""
+    return OTHERS[i % len(OTHERS)]
 
 
 def save(fig, path, dpi: float | None = None):

@@ -17,7 +17,7 @@ from plotting import paperstyle as ps
 from plotting.result_loader import load_all, RESULTS_DIR, FIGURES_DIR
 
 EXPERIMENT_NAME = "learning_and_grounding"
-# known skill types in plotting order; this fixes their colours (grounding takes the first colour)
+# known skill types in plotting order; this fixes their colours (grounding is ours, so red)
 SKILLS = ["tabular", "dqn"]
 
 
@@ -69,12 +69,12 @@ def main():
     ps.use(scale=0.85)
     fig, ax = plt.subplots(figsize=ps.FIG_1COL)
     x = sorted(runs[ground_skill])
-    ax.plot(x, [runs[ground_skill][v][0]["grounding_episodes"] for v in x], marker="o", color=ps.colour(0),
+    ax.plot(x, [runs[ground_skill][v][0]["grounding_episodes"] for v in x], marker="o", color=ps.OURS,
             label="grounding")
     order = SKILLS + sorted(s for s in runs if s not in SKILLS)  # colour is fixed by skill type, not by what is plotted
     for s in skills:
         x = sorted(runs[s])
-        ax.plot(x, [runs[s][v][0]["learning_episodes"] for v in x], marker="o", color=ps.colour(1 + order.index(s)),
+        ax.plot(x, [runs[s][v][0]["learning_episodes"] for v in x], marker="o", color=ps.other(order.index(s)),
                 label=f"learning {s} skills")
     ax.set_yscale("log")
     ps.step_axis(ax, vocab, "x")
