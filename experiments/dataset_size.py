@@ -7,7 +7,7 @@ EXPERIMENT_NAME = "dataset_size"
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--strategy", default="sufficient", choices=["sufficient", "anchored", "canonical"])
-    ap.add_argument("--ks", type=int, nargs="+", default=[4, 8, 32])
+    ap.add_argument("--ks", type=int, nargs="+", default=[4, 8, 16, 32])
     ap.add_argument("--ms", type=int, nargs="+", default=[4, 16, 64, 256, 1024])
     ap.add_argument("--ground", type=int, default=1)
     args = ap.parse_args()

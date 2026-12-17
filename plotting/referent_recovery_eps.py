@@ -12,6 +12,10 @@ from plotting import paperstyle as ps
 from plotting.result_loader import load, FIGURES_DIR
 
 EXPERIMENT_NAME = "referent_recovery_stopping_time"
+# one colour per kappa, in increasing kappa: dark blues and purples, used by no other plot and far from grounding's
+# blue. Every pair stays apart with normal and with colour-blind vision (worst protan/deutan pair: navy and
+# darkslateblue, which come first and last).
+KAPPA_COLOURS = ["navy", "mediumpurple", "darkviolet", "darkslateblue"]
 
 
 def main():
@@ -35,7 +39,7 @@ def main():
     fig, ax = plt.subplots(figsize=ps.FIG_1COL)
     for i, kappa in enumerate(sorted(lines, key=int)):
         x, y = zip(*lines[kappa])
-        ax.plot(x, y, marker="o", color=ps.colour(i), label=rf"$\kappa = {kappa}$")
+        ax.plot(x, y, marker="o", color=KAPPA_COLOURS[i % len(KAPPA_COLOURS)], label=rf"$\kappa = {kappa}$")
     ps.step_axis(ax, [v for pts in lines.values() for v, _ in pts], "x")
     ax.set_xlabel("vocabulary size")
     ax.set_ylabel("episodes")

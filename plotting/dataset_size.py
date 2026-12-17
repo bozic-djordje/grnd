@@ -11,6 +11,11 @@ import matplotlib.pyplot as plt
 from plotting import paperstyle as ps
 from plotting.result_loader import load, FIGURES_DIR
 
+# one colour per k, in increasing k: dark greens and purples. Every pair stays apart with normal and with
+# colour-blind vision (closest pairs: darkslategray with teal, and with rebeccapurple for deutans). Rebeccapurple is
+# close to the kappa plot's darkslateblue: kept by choice.
+K_COLOURS = ["darkslategray", "plum", "teal", "rebeccapurple"]
+
 EXPERIMENT_NAME = "dataset_size"
 
 
@@ -27,7 +32,7 @@ def main():
     fig, ax = plt.subplots(figsize=ps.FIG_1COL)
     for i, k in enumerate(sorted(lines, key=int)):
         x, y = zip(*sorted(map(tuple, lines[k])))
-        ax.plot(x, y, marker="o", color=ps.colour(i), label=f"$k = {k}$")
+        ax.plot(x, y, marker="o", color=K_COLOURS[i % len(K_COLOURS)], label=f"$k = {k}$")
     ps.log2_axis(ax, "x")
     ax.set_xlabel("vocabulary size")
     ax.set_ylabel("sufficient dataset size")

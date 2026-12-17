@@ -11,9 +11,8 @@ Typical use
 
     ps.use(scale=0.85)
     fig, ax = plt.subplots(figsize=ps.FIG_1COL)
-    ax.plot(x, y, color=ps.OURS)               # ours vs theirs: ours is red
-    ax.plot(x, z, color=ps.other(0))           # the others: brown, salmon
-    ax.plot(x, w, color=ps.colour(0))          # modes of one approach
+    ax.plot(x, y, color=ps.GROUNDING)          # a colour says what the line is
+    ax.plot(x, z, color=ps.TABULAR_SKILL)
     ps.save(fig, "plotting/figures/name.png")
 """
 from __future__ import annotations
@@ -27,25 +26,25 @@ from matplotlib.ticker import (Locator, LogFormatterMathtext, MultipleLocator,
                                NullFormatter)
 from matplotlib.transforms import Bbox
 
-__all__ = ["use", "save", "DPI", "FIG_1COL", "OURS", "OTHERS", "other", "MODES", "colour",
+__all__ = ["use", "save", "DPI", "FIG_1COL", "FIG_1COL_WIDE", "TEXT_WIDTH", "GROUNDING", "RELABELLING", "TABULAR_SKILL", "DQN_SKILL", "INTERPOLATION", "NO_GENERALISATION", "UNASSIGNED",
            "step_axis", "log2_axis", "place_legend"]
 
 # ============================================================================
 # 1.  Colours
 # ============================================================================
-# Two palettes, chosen by what a plot compares.  Both were checked with the
+# A colour means one thing, in every figure.  Each plotting script has its own
+# palette: the colours below for what they mean, and colours of its own (the k
+# and kappa plots) that no other script uses.  Palettes were checked with the
 # OKLab distance tests of a colour-blindness validator (Machado 2009 protan /
 # deutan simulation, every pair of colours).
-#
-# Our result against others': red is reserved for our approach, in every
-# figure; the others are brown and salmon (never red, however many there are).
-# Red and saddlebrown are the closest pair for protanopes, so keep a legend.
-OURS = "red"
-OTHERS = ["saddlebrown", "darksalmon"]
-# MODES: modes of one approach, none better than another.  Every pair stays well
-# apart with normal and with colour-blind vision (worst protan/deutan pair:
-# midnightblue and maroon).  Maroon is the brown furthest from saddlebrown.
-MODES = ["rosybrown", "midnightblue", "blueviolet", "maroon"]
+GROUNDING = "blue"                # a grounding result, against learning ones (lower is better)
+RELABELLING = "red"               # the relabelling agent: generalisation by relabelling
+# learning agents, in shades of brown
+TABULAR_SKILL = "rosybrown"
+DQN_SKILL = "peru"
+INTERPOLATION = "goldenrod"       # generalisation by interpolation
+NO_GENERALISATION = "saddlebrown"
+UNASSIGNED = "0.45"               # grey: a series that has no colour in its script's palette
 FRAME = "#2a2a2a"             # axes spines and ticks
 
 # ============================================================================
@@ -53,6 +52,8 @@ FRAME = "#2a2a2a"             # axes spines and ticks
 # ============================================================================
 DPI = 600
 FIG_1COL = (3.25, 2.45)       # ICML \columnwidth
+FIG_1COL_WIDE = (3.25, 1.625)  # \columnwidth, twice as wide as tall
+TEXT_WIDTH = 6.75              # ICML \textwidth (both columns), in inches
 
 _BASE_RC = {
     "font.family": "serif",
@@ -71,7 +72,12 @@ _BASE_RC = {
     "xtick.minor.width": 0.6, "ytick.minor.width": 0.6,
     "xtick.color": FRAME, "ytick.color": FRAME,
     "lines.markeredgewidth": 0.0,
-    "legend.frameon": False,
+    # a see-through white box behind the legend, faintly masking whatever runs under it
+    "legend.frameon": True,
+    "legend.facecolor": "white",
+    "legend.edgecolor": "none",
+    "legend.framealpha": 0.7,
+    "legend.fancybox": False,
     "figure.facecolor": "white",
     "axes.facecolor": "white",
     "savefig.bbox": "tight",
@@ -102,25 +108,22 @@ def use(dpi: float | None = None, scale: float = 1.0):
         "xtick.minor.size": 2.0 * scale,
         "ytick.minor.size": 2.0 * scale,
     })
-    mpl.rcParams["axes.prop_cycle"] = mpl.cycler(color=MODES)
+    # every series should take its colour from its script's palette; one that does not is grey
+    mpl.rcParams["axes.prop_cycle"] = mpl.cycler(color=[UNASSIGNED])
     mpl.rcParams["figure.dpi"] = d
     mpl.rcParams["savefig.dpi"] = d
     return mpl.rcParams
 
 
-def colour(i: int) -> str:
-    """Colour of the i-th mode (MODES), wrapping around the palette."""
-    return MODES[i % len(MODES)]
+def save(fig, path, dpi: float | None = None, exact_size: bool = False):
+    """Save a figure at the configured resolution on a white ground.
 
-
-def other(i: int) -> str:
-    """Colour of the i-th approach that is not ours (OTHERS), wrapping around them; never red."""
-    return OTHERS[i % len(OTHERS)]
-
-
-def save(fig, path, dpi: float | None = None):
-    """Save a figure at the configured resolution on a white ground."""
-    fig.savefig(path, dpi=(DPI if dpi is None else dpi), facecolor="white")
+    By default the saved image is cropped to what is drawn (savefig.bbox
+    "tight").  exact_size=True saves the whole figure at exactly its figsize
+    instead; make the figure with layout="constrained" then, so its labels fit.
+    """
+    bbox = {"bbox_inches": fig.bbox_inches} if exact_size else {}
+    fig.savefig(path, dpi=(DPI if dpi is None else dpi), facecolor="white", **bbox)
     return path
 
 
@@ -183,47 +186,111 @@ def log2_axis(ax, which="x"):
 # ============================================================================
 # 4.  Legend
 # ============================================================================
-def _legend_hits_lines(ax, leg) -> bool:
-    """Whether the legend box touches any plotted line or marker."""
+# where place_legend looks, in this order: the corners (right before left), then the sides, then the middle
+LEGEND_LOCS = ["upper right", "upper left", "lower right", "lower left",
+               "center right", "center left", "upper center", "lower center", "center"]
+# share of the legend that may lie on a band: bands are see-through, so a little of one under the text is fine
+BAND_TOLERANCE = 0.1
+
+
+def _legend_clash(ax, leg):
+    """How the legend meets the data: (lines it touches, share of it that lies on a band), or None if it does not
+    fit inside the axes.  Only lines with a legend entry count, so guides without one (task-change lines and the
+    like) may run under the legend; bands are the axes' filled areas, such as fill_between's."""
     fig = ax.figure
-    renderer = fig.canvas.get_renderer()
-    box = leg.get_window_extent(renderer)
+    box = leg.get_window_extent(fig.canvas.get_renderer())
+    frame = ax.get_window_extent()
+    if box.x0 < frame.x0 - 1 or box.x1 > frame.x1 + 1 or box.y0 < frame.y0 - 1 or box.y1 > frame.y1 + 1:
+        return None
     px_per_pt = fig.dpi / 72
+    hits = 0
     for line in ax.get_lines():
+        if line.get_label().startswith("_"):
+            continue
         # half a marker (or half the stroke) of clearance around the box
         pad = max(line.get_markersize(), line.get_linewidth()) / 2 * px_per_pt
         padded = Bbox.from_extents(box.x0 - pad, box.y0 - pad, box.x1 + pad, box.y1 + pad)
-        path = line.get_transform().transform_path(line.get_path())
-        if path.intersects_bbox(padded, filled=False):
-            return True
-    return False
+        if line.get_transform().transform_path(line.get_path()).intersects_bbox(padded, filled=False):
+            hits += 1
+    # the share of a grid of points over the box that falls on a band
+    xs, ys = np.meshgrid(np.linspace(box.x0, box.x1, 24), np.linspace(box.y0, box.y1, 8))
+    points = np.column_stack([xs.ravel(), ys.ravel()])
+    on_band = np.zeros(len(points), dtype=bool)
+    for collection in ax.collections:
+        transform = collection.get_transform()
+        for path in collection.get_paths():
+            on_band |= transform.transform_path(path).contains_points(points)
+    return hits, float(on_band.mean())
+
+
+def _centre_in_gap(ax, leg, loc, step=0.01):
+    """Move a legend placed on a side (loc "center right", "center left" or "center") up and down to the edges of
+    the free space around it, and leave it halfway between them rather than at the middle of the axes."""
+    x = 1.0 if "right" in loc else 0.0 if "left" in loc else 0.5
+    start = _legend_clash(ax, leg)[1]
+
+    def free(y):
+        leg.set_bbox_to_anchor((x, y), transform=ax.transAxes)
+        clash = _legend_clash(ax, leg)
+        return clash is not None and clash[0] == 0 and clash[1] <= start
+
+    top = bottom = 0.5
+    while top + step <= 1 and free(top + step):
+        top += step
+    while bottom - step >= 0 and free(bottom - step):
+        bottom -= step
+    leg.set_bbox_to_anchor((x, (top + bottom) / 2), transform=ax.transAxes)
 
 
 def place_legend(ax, grow: float = 0.12, max_grows: int = 6, **kw):
-    """Put the legend where it touches no line.
+    """Put the legend inside the axes, where it touches no line and lies on little band.
 
-    Tries matplotlib's "best" spot first.  If every spot touches a line, the
-    y-axis is extended upwards by `grow` of its height (on its own scale, so
-    in decades on a log axis) to open room at the top, up to `max_grows`
-    times.  If that is still not enough, the y-limits are restored and the
-    legend goes above the axes.
+    Tries every spot of LEGEND_LOCS in one column, then in two, and so on up
+    to one row; the first that touches no line and has at most BAND_TOLERANCE
+    of itself on a band wins (a legend on a side is then centred in the free
+    space around it).  If none qualifies, the one clear of lines with least
+    band is taken.  If every spot touches a line, the y-axis is extended
+    upwards by `grow` of its height (on its own scale, so in decades on a log
+    axis) to open room at the top, up to `max_grows` times.  If that is still
+    not enough, the y-limits are restored and the legend goes above the axes.
+    Keyword arguments (handles=..., say) go to ax.legend.
     """
     fig = ax.figure
-    leg = ax.legend(loc="best", **kw)
-    fig.draw_without_rendering()
+    n = len(kw["handles"]) if "handles" in kw else len(ax.get_legend_handles_labels()[0])
     scale = ax.yaxis.get_transform()             # data -> axis scale (log, linear, ...)
     lo, hi = ax.get_ylim()
     for i in range(max_grows + 1):
-        if not _legend_hits_lines(ax, leg):
-            return leg
-        if i == max_grows:
-            break
-        a, b = scale.transform([lo, hi])
-        ax.set_ylim(lo, scale.inverted().transform([b + (i + 1) * grow * (b - a)])[0])
-        fig.draw_without_rendering()
+        if i:
+            a, b = scale.transform([lo, hi])
+            ax.set_ylim(lo, scale.inverted().transform([b + i * grow * (b - a)])[0])
+        least_band = None                         # (share on a band, loc, ncol) of the best spot clear of lines
+        for ncol in range(1, n + 1):
+            for loc in LEGEND_LOCS:
+                leg = ax.legend(loc=loc, ncol=ncol, **kw)
+                leg.set_in_layout(False)          # inside the axes: a layout engine need not make room for it
+                fig.draw_without_rendering()
+                clash = _legend_clash(ax, leg)
+                if clash is None or clash[0]:
+                    continue
+                if clash[1] <= BAND_TOLERANCE:
+                    break
+                if least_band is None or clash[1] < least_band[0]:
+                    least_band = (clash[1], loc, ncol)
+            else:
+                continue
+            break                                 # a spot qualified
+        else:
+            if least_band is None:
+                continue                          # every spot touches a line: grow the axis
+            leg = ax.legend(loc=least_band[1], ncol=least_band[2], **kw)
+            leg.set_in_layout(False)
+            fig.draw_without_rendering()
+            loc = least_band[1]
+        if loc.startswith("center"):
+            _centre_in_gap(ax, leg, loc)
+        return leg
 
     ax.set_ylim(lo, hi)
-    n = len(ax.get_legend_handles_labels()[0])
     for ncol in range(n, 0, -1):                 # as many columns as fit the axes width
         leg = ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.02), ncol=ncol, **kw)
         fig.draw_without_rendering()

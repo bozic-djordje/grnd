@@ -67,3 +67,13 @@ def load_tensorboard(run_dir: str | Path) -> tuple[dict[str, tuple[np.ndarray, n
             args.update(re.findall(r"^\| (\S+) \| (.*?) \|$", table, re.MULTILINE))
     args.pop("arg", None)  # the table's header row
     return scalars, args
+
+
+def finished(scalars: dict) -> bool:
+    """Whether a run of experiments.skill_learning_return, given its scalars (load_tensorboard), got to its end: its
+    last per_task/return evaluation is the end of its last task, after setup/n_tasks * setup/episodes_per_task
+    training episodes."""
+    if "per_task/return" not in scalars or "setup/n_tasks" not in scalars:
+        return False
+    last_episode = scalars["setup/n_tasks"][1][0] * scalars["setup/episodes_per_task"][1][0]
+    return scalars["per_task/return"][0][-1] == last_episode

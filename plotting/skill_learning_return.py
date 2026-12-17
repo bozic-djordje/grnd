@@ -18,10 +18,14 @@ EXPERIMENT_NAME = "generalisation_via_grounding"
 # TensorBoard tag prefixes
 PLOTS = ["per_task", "zero_shot", "random_task"]
 # TensorBoard tag suffix -> axis label
-METRICS = {"return": "episode return", "steps_to_goal": "steps to goal"}
+METRICS = {"return": "return", "steps_to_goal": "steps to goal"}
 # our approach: the symmetry-aware agent (Algorithm 2); it is red and first in the legend
 OURS = "symmetry-aware"
 # --agent of experiments.skill_learning_return -> legend name; the order fixes the other agents' colours
+# --agent -> colour: the agent type says what is plotted (generalisation plots); see paperstyle
+AGENT_COLOURS = {"symmetry-aware": ps.RELABELLING,
+                 "multi-task": ps.NO_GENERALISATION,
+                 "task-conditional-scratch": ps.INTERPOLATION}
 AGENT_NAMES = {"symmetry-aware": "relabelling agent",
                "multi-task": "naive agent",
                "task-conditional-scratch": "goal-conditioned agent (scratch)",
@@ -53,10 +57,11 @@ def main():
         folder = found[0]
 
     runs = [(run_dir, *load_tensorboard(run_dir)) for run_dir in tensorboard_runs(folder)]  # (folder, scalars, args)
-    # colour by agent: ours red, the others brown and salmon; ours first in the legend
+    # colour by agent type (AGENT_COLOURS); ours first in the legend
     others = [a for a in AGENT_NAMES if a != OURS]
     others += sorted({a.get("agent", "") for _, _, a in runs} - set(others) - {OURS})
-    agent_colour = {OURS: ps.OURS, **{a: ps.other(i) for i, a in enumerate(others)}}
+    for agent in sorted({a.get("agent", "") for _, _, a in runs} - set(AGENT_COLOURS)):
+        print(f"no colour for agent {agent!r} in AGENT_COLOURS: drawn grey")
     runs.sort(key=lambda run: ([OURS] + others).index(run[2].get("agent", "")))
     # legend: the agent's name; runs that share an agent are told apart by their seed
     names = [AGENT_NAMES.get(run_args.get("agent"), run_args.get("agent", run_dir.name)) for run_dir, _, run_args in runs]
@@ -81,18 +86,19 @@ def main():
             fig, ax = plt.subplots(figsize=ps.FIG_1COL)
             for x in changes:
                 ax.axvline(x, color="0.75", linewidth=0.5, linestyle=":", zorder=0)
-            for (_, scalars, run_args), label in zip(runs, labels):
+            drawn = {}  # index in runs -> its line
+            for k in sorted(range(len(runs)), key=lambda k: runs[k][2].get("agent", "") == OURS):  # ours last: on top
+                _, scalars, run_args = runs[k]
                 if tag in scalars:
                     steps, values = scalars[tag]
-                    ax.plot(steps, values, color=agent_colour[run_args.get("agent", "")],
-                            label=label)
+                    drawn[k], = ax.plot(steps, values, color=AGENT_COLOURS.get(run_args.get("agent", ""), ps.UNASSIGNED), label=labels[k])
             ax.set_xlabel("training episodes")
             ax.xaxis.set_major_formatter(FuncFormatter(thousands))
             ax.set_ylabel(METRICS[metric])
             # below the figure, where it covers no curve
-            handles, legend_labels = ax.get_legend_handles_labels()
-            fig.legend(handles, legend_labels, loc="upper center", bbox_to_anchor=(0.5, 0.0),
-                       ncol=min(len(legend_labels), 2))
+            handles = [drawn[k] for k in sorted(drawn)]  # in the order of runs: ours first
+            fig.legend(handles, [h.get_label() for h in handles], loc="upper center", bbox_to_anchor=(0.5, 0.0),
+                       ncol=min(len(handles), 2))
 
             out_path = folder / f"{plot}_{metric}.png"
             for p in (out_path, out_path.with_suffix(".pdf")):

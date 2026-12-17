@@ -17,8 +17,9 @@ from plotting import paperstyle as ps
 from plotting.result_loader import load_all, RESULTS_DIR, FIGURES_DIR
 
 EXPERIMENT_NAME = "learning_and_grounding"
-# known skill types in plotting order; this fixes their colours (grounding is ours, so red)
+# known skill types, in plotting order, and their colours: grounding is blue, learning skills are shades of brown
 SKILLS = ["tabular", "dqn"]
+SKILL_COLOURS = {"tabular": ps.TABULAR_SKILL, "dqn": ps.DQN_SKILL}
 
 
 def main():
@@ -68,19 +69,21 @@ def main():
 
     ps.use(scale=0.85)
     fig, ax = plt.subplots(figsize=ps.FIG_1COL)
-    x = sorted(runs[ground_skill])
-    ax.plot(x, [runs[ground_skill][v][0]["grounding_episodes"] for v in x], marker="o", color=ps.OURS,
-            label="grounding")
-    order = SKILLS + sorted(s for s in runs if s not in SKILLS)  # colour is fixed by skill type, not by what is plotted
     for s in skills:
+        if s not in SKILL_COLOURS:
+            print(f"no colour for skill type {s!r} in SKILL_COLOURS: drawn grey")
         x = sorted(runs[s])
-        ax.plot(x, [runs[s][v][0]["learning_episodes"] for v in x], marker="o", color=ps.other(order.index(s)),
-                label=f"learning {s} skills")
+        ax.plot(x, [runs[s][v][0]["learning_episodes"] for v in x], marker="o",
+                color=SKILL_COLOURS.get(s, ps.UNASSIGNED), label=f"learning {s} skills")
+    # grounding (ours) is drawn last, on top of the others, and listed first in the legend
+    x = sorted(runs[ground_skill])
+    ours, = ax.plot(x, [runs[ground_skill][v][0]["grounding_episodes"] for v in x], marker="o", color=ps.GROUNDING,
+                    label="grounding")
     ax.set_yscale("log")
     ps.step_axis(ax, vocab, "x")
     ax.set_xlabel("vocabulary size")
     ax.set_ylabel("episodes")
-    ps.place_legend(ax)
+    ps.place_legend(ax, handles=[ours] + [line for line in ax.get_lines() if line is not ours])
 
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)
     # learning_and_grounding[_<dir>]_k_<k>_kappa_<kappa>[_m_<ms>][_skill_<skills>]
