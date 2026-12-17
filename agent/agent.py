@@ -1,3 +1,5 @@
+from copy import deepcopy
+
 import numpy as np
 from gymnasium import spaces
 
@@ -46,9 +48,9 @@ class MultiTaskAgent:
         self.gamma = gamma
 
         self.skill_library = {}
+        
         self.hypothesis_library = {}
         self.dataset = []
-
         self.grounding_map: dict = None
         self.grounding_map_inv: dict = None
         
@@ -193,6 +195,97 @@ class MultiTaskAgent:
         self.grounding_map = intersective_grounding(self.dataset)
         self.grounding_map_inv = {ftr: w for w, ftr in self.grounding_map.items()}
         return self.grounding_map
+
+    def reset_grounding(self):
+        self.hypothesis_library = {}
+        self.dataset = []
+        self.grounding_map: dict = None
+        self.grounding_map_inv: dict = None
+
+    def set_grounding(self, grounding_map):
+        self.grounding_map = grounding_map
+        self.grounding_map_inv = {ftr: w for w, ftr in self.grounding_map.items()}
+
+
+class MultiEnvAgent:
+
+    def __init__(self, agent: MultiTaskAgent):
+        self._env_id = 0
+        self.agent = agent
+        self.grounding_maps: dict[dict] = {}
+
+        self.ref = self.agent.ref
+        self.gamma = self.agent.gamma
+
+        self.__grounding_phase = True
+
+    def reset_epsilon(self):
+        self.agent.epsilon.reset()
+
+    @property
+    def greedy_mode(self):
+        return self.agent.greedy_mode
+
+    @greedy_mode.setter
+    def greedy_mode(self, value):
+        self.agent.greedy_mode = value
+
+    def learn(self):
+        self.agent.reset_grounding()
+        self.__grounding_phase = True
+        self._env_id += 1
+
+    def _relabel(self, state):
+        # The assumption is that the agent always grounds language first, before it starts learning.
+        # It then learns on the current environment until it reaches certain performance, after which it
+        # is presented with an isomorphic environment
+        if len(self.grounding_maps.keys()) < 2:
+            return state
+
+        # If we have grounded language at least twice, the agent must have fully learned to perform in the first
+        # isomorphic environment (with id 0). The two lines below build f.
+        gm_transfer = self.grounding_maps[0]
+        gm_current = self.grounding_maps[self._env_id]
+        f = {ftr: gm_transfer[w] for w, ftr in gm_current.items()}
+
+        relabelled_state = state.copy()
+        for j in range(len(state)):
+            e = self.ref(j)
+            if e is not None:
+                relabelled_state[j] = f.get(state[j], state[j])
+
+        return relabelled_state
+    
+    def select_action(self, obs):
+        if self.__grounding_phase:
+            return self.agent.rng.integers(self.agent.actions.n)
+        
+        obs = {**obs, "state": self._relabel(obs["state"])}
+        return self.agent.select_action(obs=obs)
+
+    def update(self, obs, a, obs_nxt, r, term, update_skill=True):
+        if self.__grounding_phase:
+            if update_skill:
+                raise RuntimeError("still grounding: call ground() before learning skills")
+        else:
+            obs = {**obs, "state": self._relabel(obs["state"])}
+            obs_nxt = {**obs_nxt, "state": self._relabel(obs_nxt["state"])}
+            
+        ready = self.agent.update(obs=obs, a=a, obs_nxt=obs_nxt, r=r, term=term, update_skill=update_skill)
+        return ready
+
+    def ground(self) -> dict:
+        if self._env_id in self.grounding_maps:
+            return self.grounding_maps[self._env_id]
+
+        if not self.__grounding_phase:
+            return {}
+        
+        gm = self.agent.ground()
+        self.grounding_maps[self._env_id] = gm
+        self.agent.set_grounding(grounding_map=self.grounding_maps[0])
+        self.__grounding_phase = False
+        return gm
 
 
 class TaskConditionalAgent:
