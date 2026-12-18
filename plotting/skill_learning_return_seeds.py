@@ -49,13 +49,14 @@ def t_quantile(p, df):
     return float(np.interp(p, cdf, x))
 
 
-def load_agent(folder):
-    """The finished runs under `folder`, one per seed, as (scalars, args) pairs. Exits if they differ in anything but
-    their seed (and the folder they were logged in): they must be one agent in one setting."""
+def load_agent(folder, is_finished=lambda scalars, run_args: finished(scalars)):
+    """The finished runs under `folder` (is_finished(scalars, run_args); by default, skill_learning_return's test), one
+    per seed, as (scalars, args) pairs. Exits if they differ in anything but their seed (and the folder they were
+    logged in): they must be one agent in one setting."""
     runs, seeds, unfinished, repeated = [], set(), 0, 0
     for run_dir in tensorboard_runs(folder):
         scalars, run_args = load_tensorboard(run_dir)
-        if not finished(scalars):
+        if not is_finished(scalars, run_args):
             unfinished += 1
         elif run_args.get("seed") in seeds:
             repeated += 1

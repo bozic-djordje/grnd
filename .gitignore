@@ -2,6 +2,7 @@
 deprecated/
 experiments/sweep_skill_learning_eps.py
 experiments/sweep_skill_learning_return.py
+experiments/sweep_skill_transfer.py
 
 # python
 __pycache__/
