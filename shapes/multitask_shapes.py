@@ -13,6 +13,10 @@ Batched, obs["utterance"][j][i] is the j-th word of env i. What the agent gets o
         but is not told which one it is. obs has no "condition" entry.
 Ground truth (referent features, condition name, target indices) stays in attributes for
 experiment code: self.referent, self.cond_name, self.unwrapped.targets, self.unwrapped.conditions.
+
+IsomorphicShapes (make_multitask_shapes with num_envs > 1): a MultitaskShapes over one of num_envs isomorphic
+Shapes envs (feature_base 0 .. num_envs - 1: the same words and tasks, disjoint features), with its features
+re-indexed into a feature space shared by all of them, so that one agent can take the states of any of them.
 """
 import gymnasium as gym
 import numpy as np
@@ -136,8 +140,80 @@ class MultitaskShapes(gym.Wrapper):
         return info
 
 
+class IsomorphicShapes(MultitaskShapes):
+    """MultitaskShapes over one of num_envs isomorphic Shapes environments, the one with feature_base b (0 <= b <
+    num_envs), with its features re-indexed into a feature space shared by all num_envs environments.
+
+    DQN agents one-hot encode each state factor: one input unit per value the factor can take. Isomorphic environments
+    have disjoint features by construction. For example, shape property of environment 1 may take factor values 28, 29, 
+    and then the same property will have 48, 59 in the next environment, leaving the gap of 20 for the same property
+    between the two environments. When constructing the one-hot encoding for any factor of the shape type, the agent will
+    unnecessarily need to spend 20 additional units because of the gap. 
+    
+    IsomorphicShapes reindexes features of all isomorphic environments so each property has a continuous domain. In the
+    previous example, the domain of shape property across the two environments would be 28, 29, 30, 31, leaving no gaps.
+    Factor types that share the values across environments are left unchanged.
+
+    IsomorphicShapes allows us to create a smaller DQN agent that is easier to optimise, but otherwise does not affect
+    the results of the paper.
+    """
+
+    def __init__(self, env, num_envs, strategy="sufficient", episodes_per_task=100, cond="go-to", cond_access="id",
+                 seed=None):
+        """env: the Shapes environment; its feature_base is its index among the num_envs isomorphic environments.
+        The other arguments are MultitaskShapes'."""
+        super().__init__(env, strategy, episodes_per_task, cond, cond_access, seed)
+        shapes = self.unwrapped
+        if not 0 <= shapes.feature_base < num_envs:
+            raise ValueError(f"feature_base must be in [0, num_envs) = [0, {num_envs}), got {shapes.feature_base}")
+        self.num_envs = num_envs
+        is_property = shapes.TYPE < shapes.m
+        self._property_factors = np.flatnonzero(is_property)
+
+        # the shared state space: property factors take num_envs * k values, the others keep theirs
+        state_space = shapes.observation_space
+        nvec = np.where(is_property, num_envs * shapes.k, state_space.nvec)
+        start = np.where(is_property, shapes.F0 + shapes.TYPE * num_envs * shapes.k, state_space.start)
+        self.observation_space = spaces.Dict({**self.observation_space.spaces,
+                                              "state": spaces.MultiDiscrete(nvec, dtype=np.int64, start=start)})
+        self.property_domains = {self.shared_feature(v): tuple(self.shared_feature(u) for u in domain)
+                                 for v, domain in shapes.property_domains.items()}
+
+    def shared_feature(self, v):
+        """Shapes feature v -> its value in the shared feature space."""
+        shapes = self.unwrapped
+        b, rest = divmod(int(v) - shapes.F0, shapes.m * shapes.k)
+        p, i = divmod(rest, shapes.k)
+        return shapes.F0 + (p * self.num_envs + b) * shapes.k + i
+
+    def _shared_state(self, s):
+        s = s.copy()
+        for j in self._property_factors:
+            s[j] = self.shared_feature(s[j])
+        return s
+
+    def _obs(self, s):
+        return super()._obs(self._shared_state(s))
+
+    def ref_spec(self, e, s=None):
+        """spec(e) in the shared feature space: s, if given, is a state as the agent observes it."""
+        return super().ref_spec(e, self._shared_state(self.unwrapped.s) if s is None else s)
+
+    def export_dataset(self) -> list[tuple[set, set]]:
+        return [({self.shared_feature(v) for v in features}, words) for features, words in super().export_dataset()]
+
+    def export_meaning_ground_truth(self) -> dict[str, int]:
+        return {w: self.shared_feature(v) for w, v in super().export_meaning_ground_truth().items()}
+
+
 def make_multitask_shapes(strategy="sufficient", episodes_per_task=100, cond="go-to", cond_access="id", seed=None,
-                          **shapes_kwargs):
+                          num_envs=1, **shapes_kwargs):
+    """A MultitaskShapes over Shapes(**shapes_kwargs). num_envs > 1: an IsomorphicShapes instead, the environment with
+    shapes_kwargs' feature_base (default 0) among num_envs isomorphic ones, in their shared feature space."""
+    if num_envs < 1:
+        raise ValueError(f"num_envs must be at least 1, got {num_envs}")
+    if num_envs > 1:
+        return IsomorphicShapes(Shapes(**shapes_kwargs), num_envs, strategy, episodes_per_task, cond, cond_access, seed)
     return MultitaskShapes(Shapes(**shapes_kwargs), strategy, episodes_per_task, cond, cond_access, seed)
 
 
