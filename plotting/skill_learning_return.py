@@ -18,7 +18,7 @@ EXPERIMENT_NAME = "generalisation_via_grounding"
 # TensorBoard tag prefixes
 PLOTS = ["per_task", "zero_shot", "random_task"]
 # TensorBoard tag suffix -> axis label
-METRICS = {"return": "return", "steps_to_goal": "steps to goal"}
+METRICS = {"return": "Return", "steps_to_goal": "Steps to goal"}
 # our approach: the symmetry-aware agent (Algorithm 2); it is red and first in the legend
 OURS = "symmetry-aware"
 # --agent of experiments.skill_learning_return -> legend name; the order fixes the other agents' colours
@@ -26,10 +26,10 @@ OURS = "symmetry-aware"
 AGENT_COLOURS = {"symmetry-aware": ps.RELABELLING,
                  "multi-task": ps.NO_GENERALISATION,
                  "task-conditional-scratch": ps.INTERPOLATION}
-AGENT_NAMES = {"symmetry-aware": "relabelling agent",
-               "multi-task": "naive agent",
-               "task-conditional-scratch": "goal-conditioned agent (scratch)",
-               "task-conditional-glove": "goal-conditioned agent (GloVe)"}
+AGENT_NAMES = {"symmetry-aware": "Relabelling agent",
+               "multi-task": "Naive agent",
+               "task-conditional-scratch": "Goal-conditioned agent (scratch)",
+               "task-conditional-glove": "Goal-conditioned agent (GloVe)"}
 
 
 def thousands(x, _pos):
@@ -64,7 +64,8 @@ def main():
         print(f"no colour for agent {agent!r} in AGENT_COLOURS: drawn grey")
     runs.sort(key=lambda run: ([OURS] + others).index(run[2].get("agent", "")))
     # legend: the agent's name; runs that share an agent are told apart by their seed
-    names = [AGENT_NAMES.get(run_args.get("agent"), run_args.get("agent", run_dir.name)) for run_dir, _, run_args in runs]
+    names = [ps.capitalise(AGENT_NAMES.get(run_args.get("agent"), run_args.get("agent", run_dir.name)))
+             for run_dir, _, run_args in runs]
     labels = [f"{n} (seed {run_args.get('seed')})" if names.count(n) > 1 else n for n, (_, _, run_args) in zip(names, runs)]
     for (run_dir, _, _), label in zip(runs, labels):
         print(f"{label}: {run_dir.relative_to(folder)}")
@@ -92,7 +93,7 @@ def main():
                 if tag in scalars:
                     steps, values = scalars[tag]
                     drawn[k], = ax.plot(steps, values, color=AGENT_COLOURS.get(run_args.get("agent", ""), ps.UNASSIGNED), label=labels[k])
-            ax.set_xlabel("training episodes")
+            ax.set_xlabel("Training episodes")
             ax.xaxis.set_major_formatter(FuncFormatter(thousands))
             ax.set_ylabel(METRICS[metric])
             # below the figure, where it covers no curve

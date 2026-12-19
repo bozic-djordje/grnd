@@ -1,8 +1,8 @@
 """Mean and confidence band over seeds of experiments.skill_learning_return runs, one agent per folder. Each folder
-given holds the runs of one agent in one setting, which differ only in their seed (at any depth, e.g. a sweep's
-folder for a single configuration); the folder's name is the agent's label. For every chosen plot and metric, one
-figure against the number of training episodes: each agent's mean over its seeds with a band around it, and dotted
-lines at task changes. Saved as <plot>_<metric>.png and .pdf in --out.
+given holds the runs of one agent in one setting, which differ only in their seed (at any depth, e.g. a sweep's folder
+for a single configuration); the folder's name, first letter capitalised, is the agent's label. For every chosen plot
+and metric, one figure against the number of training episodes: each agent's mean over its seeds with a band around it,
+and dotted lines at task changes. Saved as <plot>_<metric>.png and .pdf in --out.
 
 The band (--band), at each evaluation separately (pointwise), over an agent's n seeds, s their standard deviation
 (n - 1 in its denominator):
@@ -101,7 +101,7 @@ def main():
         if not folder.is_dir():
             ap.error(f"no folder {folder}")
 
-    agents = [(folder.name, load_agent(folder)) for folder in args.dirs]  # (label, runs)
+    agents = [(ps.capitalise(folder.name), load_agent(folder)) for folder in args.dirs]  # (label, runs)
     # colours by agent type; the first symmetry-aware agent is ours
     ours = next((i for i, (_, runs) in enumerate(agents) if runs[0][1].get("agent") == OURS), None)
     others = [i for i in range(len(agents)) if i != ours]
@@ -148,7 +148,7 @@ def main():
             ax.fill_between(steps, np.maximum(mean - half, 0), mean + half, color=colours[i], alpha=BAND_ALPHA,
                             linewidth=0)
             drawn[i], = ax.plot(steps, mean, color=colours[i], label=label)
-        ax.set_xlabel("training episodes")
+        ax.set_xlabel("Training episodes")
         ax.set_xlim(0, last_episode)  # no margins: the axis starts at 0 and ends with the last episode
         ax.xaxis.set_major_locator(FixedLocator(np.arange(EPISODE_TICK, last_episode + 1, EPISODE_TICK)))
         in_thousands = ScalarFormatter(useMathText=True, useOffset=False)

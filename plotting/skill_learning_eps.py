@@ -74,15 +74,15 @@ def main():
             print(f"no colour for skill type {s!r} in SKILL_COLOURS: drawn grey")
         x = sorted(runs[s])
         ax.plot(x, [runs[s][v][0]["learning_episodes"] for v in x], marker="o",
-                color=SKILL_COLOURS.get(s, ps.UNASSIGNED), label=f"learning {s} skills")
+                color=SKILL_COLOURS.get(s, ps.UNASSIGNED), label=f"Learning {s} skills")
     # grounding (ours) is drawn last, on top of the others, and listed first in the legend
     x = sorted(runs[ground_skill])
     ours, = ax.plot(x, [runs[ground_skill][v][0]["grounding_episodes"] for v in x], marker="o", color=ps.GROUNDING,
-                    label="grounding")
+                    label="Grounding")
     ax.set_yscale("log")
     ps.step_axis(ax, vocab, "x")
-    ax.set_xlabel("vocabulary size")
-    ax.set_ylabel("episodes")
+    ax.set_xlabel("Vocabulary size")
+    ax.set_ylabel("Episodes")
     ps.place_legend(ax, handles=[ours] + [line for line in ax.get_lines() if line is not ours])
 
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)

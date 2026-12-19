@@ -151,6 +151,11 @@ def main(argv=None):
                     help="environment steps per target network update")
     ap.add_argument("--buffer-size", type=int, default=DQNConfig.buffer_size,
                     help="replay buffer capacity, in transitions (one buffer per skill)")
+    ap.add_argument("--huber-loss", type=int, default=0, choices=(0, 1),
+                    help="1: Huber TD loss in place of the squared TD error (task-conditional agents only)")
+    ap.add_argument("--max-grad-norm", type=float, default=None,
+                    help="clip each gradient step's global L2 norm to this, e.g. 10 (task-conditional agents only; "
+                         "default: no clipping)")
     ap.add_argument("--dir", default=None,
                     help=f"name of a folder in experiments/results/{EXPERIMENT_NAME} to log the run in (default: none, "
                          f"the run goes in experiments/results/{EXPERIMENT_NAME}/runs)")
@@ -158,6 +163,10 @@ def main(argv=None):
     if args.transfer and args.agent not in GROUNDING_AGENTS:
         ap.error("--transfer 1 needs a symmetry-aware or multi-task agent (MultiEnvAgent wraps a MultiTaskAgent); "
                  "use --transfer 0")
+    if (args.huber_loss or args.max_grad_norm is not None) and args.agent in GROUNDING_AGENTS:
+        ap.error("--huber-loss and --max-grad-norm are for the task-conditional agents only")
+    if args.max_grad_norm is not None and args.max_grad_norm <= 0:
+        ap.error("--max-grad-norm must be positive")
     if args.num_envs < 1 or args.window < 1 or args.max_task_episodes < 1:
         ap.error("--num_envs, --window and --max-task-episodes must be at least 1")
 
@@ -173,6 +182,9 @@ def main(argv=None):
                 f"_eps_per_task_{args.episodes_per_task}_cap_{args.max_task_episodes}_seed_{args.seed}"
                 f"_lr_{args.learning_rate}_batch_{args.batch_size}"
                 f"_train_fr_{args.train_frequency}_target_fr_{args.target_network_frequency}_buffer_{args.buffer_size}"
+                # only when on, so that runs without them keep the names they had before these options existed
+                + ("_huber" if args.huber_loss else "")
+                + (f"_clip_{args.max_grad_norm}" if args.max_grad_norm is not None else "")
                 + "_" + datetime.now().strftime("%H_%M_%S_%f")[:-3])  # hh_mm_ss_ms
     # Every result goes to TensorBoard, and the episodes to threshold also to a JSON record; the arguments are
     # logged in TensorBoard as a text table.
@@ -216,7 +228,8 @@ def main(argv=None):
         hidden_sizes = (input_dim, input_dim)
         skill_config = DQNConfig(hidden_sizes=hidden_sizes, lr=args.learning_rate, batch_size=args.batch_size,
                                 train_frequency=args.train_frequency, target_network_frequency=args.target_network_frequency,
-                                buffer_size=args.buffer_size)
+                                buffer_size=args.buffer_size, huber_loss=bool(args.huber_loss),
+                                max_grad_norm=args.max_grad_norm)
 
         agent = TaskConditionalAgent(action_space=first_env.action_space, observation_space=first_env.observation_space, encoder=encoder, epsilon=epsilon, seed=args.seed, skill_config=skill_config)
     first_env.close()

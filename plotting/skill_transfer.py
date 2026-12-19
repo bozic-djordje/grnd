@@ -10,7 +10,7 @@ import argparse
 
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.ticker import FixedLocator, LogFormatterSciNotation, LogLocator
+from matplotlib.ticker import FixedLocator, FuncFormatter, LogFormatterSciNotation, LogLocator
 
 from plotting import paperstyle as ps
 from plotting.result_loader import load_tensorboard, tensorboard_runs, RESULTS_DIR
@@ -18,12 +18,13 @@ from plotting.result_loader import load_tensorboard, tensorboard_runs, RESULTS_D
 EXPERIMENT_NAME = "skill_transfer"
 TAG = "total_episodes_to_threshold"  # per MDP: its explicit grounding phase and its training, to the threshold
 FIGURE_NAME = "episodes_to_threshold"
-# (--agent, --transfer) -> legend name and colour (see paperstyle). Their order is the legend's, and the first is drawn
-# on top of the others
-CONFIGS = {("symmetry-aware", "1"): ("transfer by grounding", ps.GROUNDING),
-           ("symmetry-aware", "0"): ("generalisation by relabelling", ps.RELABELLING),
-           ("task-conditional-scratch", "0"): ("generalisation by interpolation", ps.INTERPOLATION),
-           ("multi-task", "0"): ("no generalisation", ps.NO_GENERALISATION)}
+# (--agent, --transfer) -> legend name and colour (see paperstyle), in the legend's order
+CONFIGS = {("task-conditional-scratch", "0"): ("Generalisation by interpolation", ps.INTERPOLATION),
+           ("symmetry-aware", "0"): ("Generalisation by relabelling", ps.RELABELLING),
+           ("symmetry-aware", "1"): ("Transfer by grounding", ps.GROUNDING),
+           ("multi-task", "0"): ("No generalisation", ps.NO_GENERALISATION)}
+# the drawing's order, topmost first: transfer by grounding over relabelling, which in the first MDP are the same runs
+ON_TOP = [("symmetry-aware", "1"), ("symmetry-aware", "0"), ("task-conditional-scratch", "0"), ("multi-task", "0")]
 
 
 def config(run_args):
@@ -33,7 +34,7 @@ def config(run_args):
 
 def config_name(run_args):
     agent, transfer = config(run_args)
-    return CONFIGS.get((agent, transfer), (f"{agent} (transfer {transfer})", None))[0]
+    return ps.capitalise(CONFIGS.get((agent, transfer), (f"{agent} (transfer {transfer})", None))[0])
 
 
 def config_colour(run_args):
@@ -51,6 +52,13 @@ def config_order(run_args):
     return order.index(config(run_args)) if config(run_args) in order else len(order)
 
 
+def config_zorder(run_args):
+    """The z-order of a run's line, from ON_TOP (the first highest); configurations not in it lowest. Its band, if
+    any, goes half a step below it."""
+    rank = ON_TOP.index(config(run_args)) if config(run_args) in ON_TOP else len(ON_TOP)
+    return 2 + (len(ON_TOP) - rank) / (len(ON_TOP) + 1)
+
+
 def per_mdp(scalars):
     """The MDPs a run has finished, and the episodes it took to the threshold in each of them on its own."""
     mdps, totals = scalars[TAG]
@@ -66,8 +74,9 @@ def style_axes(ax, mdps):
     """The isomorphic environment (MDP) on the horizontal axis, one tick each; episodes on the vertical one, on a log scale (the configurations
     differ by orders of magnitude). Call it once the data is drawn."""
     ax.xaxis.set_major_locator(FixedLocator(sorted(set(mdps))))
-    ax.set_xlabel("isomorphic environments")
-    ax.set_ylabel("episodes")
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda env_id, _: f"{env_id + 1:g}"))  # numbered from 1: env_id + 1
+    ax.set_xlabel("Isomorphic environments")
+    ax.set_ylabel("Episodes")
     ax.set_yscale("log")
     low, high = ax.get_ylim()
     if np.log10(high / low) < 2:
@@ -122,8 +131,8 @@ def main():
         mdps, totals = per_mdp(scalars)
         lines.append(ax.plot(mdps, totals, marker="o", color=config_colour(run_args), label=label)[0])
         all_mdps.extend(mdps)
-    for z, line in enumerate(reversed(lines)):  # the legend's first on top
-        line.set_zorder(2 + z / len(lines))
+    for line, (_, _, run_args) in zip(lines, runs):
+        line.set_zorder(config_zorder(run_args))
     style_axes(ax, all_mdps)
     ps.place_legend(ax, handles=lines)
     save(fig, folder / f"{FIGURE_NAME}.png")

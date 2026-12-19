@@ -1,8 +1,8 @@
 """Mean and confidence band over seeds of experiments.skill_transfer runs, one configuration per folder. Each folder
 given holds the runs of one configuration, which differ only in their seed (at any depth, e.g. a sweep's folder); the
-folder's name is its label. One figure: the number of episodes to the threshold in each MDP (environment) on its
-own, total_episodes_to_threshold (its explicit grounding phase included), against the MDP: each configuration's mean
-over its seeds with a band around it. Saved as episodes_to_threshold.png and .pdf in --out.
+folder's name, first letter capitalised, is its label. One figure: the number of episodes to the threshold in each MDP
+(environment) on its own, total_episodes_to_threshold (its explicit grounding phase included), against the MDP: each
+configuration's mean over its seeds with a band around it. Saved as episodes_to_threshold.png and .pdf in --out.
 
 The band (--band), at each MDP separately, over a configuration's n seeds, s their standard deviation (n - 1 in its
 denominator):
@@ -14,8 +14,8 @@ with a single run gets its line and no band.
 Unfinished runs (not through every MDP) are left out, and a seed found twice counts once.
 
 Colours and legend names: by configuration (--agent and --transfer), from CONFIGS in plotting/skill_transfer.py
-(transfer by grounding blue, relabelling red, interpolation goldenrod). The legend follows CONFIGS' order, and its
-first is drawn on top.
+(transfer by grounding blue, relabelling red, interpolation goldenrod). The legend follows CONFIGS' order, the
+drawing ON_TOP's (transfer by grounding on top).
 
     python -m plotting.skill_transfer_seeds RESULTS/transfer RESULTS/relabelling RESULTS/interpolation
     python -m plotting.skill_transfer_seeds DIR... --band se --out OUT
@@ -29,8 +29,8 @@ import numpy as np
 from plotting import paperstyle as ps
 from plotting.result_loader import FIGURES_DIR
 from plotting.skill_learning_return_seeds import BAND_ALPHA, load_agent, mean_and_band
-from plotting.skill_transfer import (FIGURE_NAME, config, config_colour, config_order, finished, per_mdp, save,
-                                     style_axes)
+from plotting.skill_transfer import (FIGURE_NAME, config, config_colour, config_order, config_zorder, finished, per_mdp,
+                                     save, style_axes)
 
 
 def main():
@@ -46,7 +46,7 @@ def main():
             ap.error(f"no folder {folder}")
 
     # (label, runs), in the legend's order; runs are (scalars, args) pairs
-    configs = sorted(((folder.name, load_agent(folder, is_finished=finished)) for folder in args.dirs),
+    configs = sorted(((ps.capitalise(folder.name), load_agent(folder, is_finished=finished)) for folder in args.dirs),
                      key=lambda c: config_order(c[1][0][1]))
     colours = [config_colour(runs[0][1]) for _, runs in configs]
     if len({config(runs[0][1]) for _, runs in configs}) < len(configs):
@@ -57,13 +57,13 @@ def main():
     # twice as wide as tall, exactly: the labels are fitted inside the figure rather than cropped around
     fig, ax = plt.subplots(figsize=ps.FIG_1COL_WIDE, layout="constrained")
     lines, all_mdps = [], []
-    for z, ((label, runs), colour) in enumerate(zip(configs, colours)):
+    for (label, runs), colour in zip(configs, colours):
         series = [per_mdp(scalars) for scalars, _ in runs]  # (mdps, episodes in each) per seed
         mdps = series[0][0]
         if any(not np.array_equal(seed_mdps, mdps) for seed_mdps, _ in series):
             raise SystemExit(f"{label}: its runs went through different MDPs")
         mean, half = mean_and_band(np.stack([totals for _, totals in series]).astype(float), args.band)
-        zorder = 2 + (len(configs) - z) / len(configs)  # the legend's first on top
+        zorder = config_zorder(runs[0][1])
         ax.fill_between(mdps, np.maximum(mean - half, 1), mean + half, color=colour, alpha=BAND_ALPHA, linewidth=0,
                         zorder=zorder - 0.5)
         lines.append(ax.plot(mdps, mean, marker="o", color=colour, label=label, zorder=zorder)[0])

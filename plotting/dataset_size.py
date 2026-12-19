@@ -34,8 +34,8 @@ def main():
         x, y = zip(*sorted(map(tuple, lines[k])))
         ax.plot(x, y, marker="o", color=K_COLOURS[i % len(K_COLOURS)], label=f"$k = {k}$")
     ps.log2_axis(ax, "x")
-    ax.set_xlabel("vocabulary size")
-    ax.set_ylabel("sufficient dataset size")
+    ax.set_xlabel("Vocabulary size")
+    ax.set_ylabel("Sufficient dataset size")
     ax.legend(loc="upper left")
 
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)

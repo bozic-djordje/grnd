@@ -41,8 +41,8 @@ def main():
         x, y = zip(*lines[kappa])
         ax.plot(x, y, marker="o", color=KAPPA_COLOURS[i % len(KAPPA_COLOURS)], label=rf"$\kappa = {kappa}$")
     ps.step_axis(ax, [v for pts in lines.values() for v, _ in pts], "x")
-    ax.set_xlabel("vocabulary size")
-    ax.set_ylabel("episodes")
+    ax.set_xlabel("Vocabulary size")
+    ax.set_ylabel("Episodes")
     ax.legend(loc="upper right")
 
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)

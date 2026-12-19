@@ -11,8 +11,9 @@ Typical use
 
     ps.use(scale=0.85)
     fig, ax = plt.subplots(figsize=ps.FIG_1COL)
-    ax.plot(x, y, color=ps.GROUNDING)          # a colour says what the line is
-    ax.plot(x, z, color=ps.TABULAR_SKILL)
+    ax.plot(x, y, color=ps.GROUNDING, label="Grounding")   # a colour says what the line is
+    ax.plot(x, z, color=ps.TABULAR_SKILL, label=ps.capitalise(name))
+    ax.set_xlabel("Vocabulary size")           # labels: first word capitalised
     ps.save(fig, "plotting/figures/name.png")
 """
 from __future__ import annotations
@@ -26,7 +27,7 @@ from matplotlib.ticker import (Locator, LogFormatterMathtext, MultipleLocator,
                                NullFormatter)
 from matplotlib.transforms import Bbox
 
-__all__ = ["use", "save", "DPI", "FIG_1COL", "FIG_1COL_WIDE", "TEXT_WIDTH", "GROUNDING", "RELABELLING", "TABULAR_SKILL", "DQN_SKILL", "INTERPOLATION", "NO_GENERALISATION", "UNASSIGNED",
+__all__ = ["use", "save", "DPI", "FIG_1COL", "FIG_1COL_WIDE", "TEXT_WIDTH", "GROUNDING", "RELABELLING", "TABULAR_SKILL", "DQN_SKILL", "INTERPOLATION", "NO_GENERALISATION", "UNASSIGNED", "capitalise",
            "step_axis", "log2_axis", "place_legend"]
 
 # ============================================================================
@@ -113,6 +114,15 @@ def use(dpi: float | None = None, scale: float = 1.0):
     mpl.rcParams["figure.dpi"] = d
     mpl.rcParams["savefig.dpi"] = d
     return mpl.rcParams
+
+
+def capitalise(text: str) -> str:
+    """Sentence case, as every axis and legend label is: the first letter upper case, the rest as it is
+    ("generalisation by relabelling" -> "Generalisation by relabelling", "dqn skills" -> "Dqn skills"). For names that
+    come from data, such as folder names; maths ("$k = 4$") is left alone."""
+    if not text or text.startswith("$"):
+        return text
+    return text[0].upper() + text[1:]
 
 
 def save(fig, path, dpi: float | None = None, exact_size: bool = False):
