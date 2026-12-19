@@ -51,7 +51,7 @@ class TabularSkill(Skill):
 class DQNConfig:
     """Parameters of a DQNSkill. hidden_sizes: width of each hidden layer of the Q-network (see utils.q_network).
     The defaults are CleanRL's dqn.py ones, except lr, batch_size and train_frequency (CleanRL: 2.5e-4, 128, 10),
-    set for this small environment."""
+    set for this small environment. huber_loss and max_grad_norm are off by default, as in CleanRL's dqn.py."""
     hidden_sizes: tuple = (120, 84)
     lr: float = 1e-3
     batch_size: int = 32
@@ -59,6 +59,8 @@ class DQNConfig:
     target_network_frequency: int = 500
     buffer_size: int = 10_000
     tau: float = 1.0
+    huber_loss: bool = False              # True: Huber TD loss (delta 1) in place of the squared TD error
+    max_grad_norm: float | None = None    # clip each gradient step's global L2 norm to this; None: no clipping
 
 
 class DQNSkill(Skill):
@@ -76,6 +78,8 @@ class DQNSkill(Skill):
         self.train_frequency = config.train_frequency
         self.target_network_frequency = config.target_network_frequency
         self.tau = config.tau
+        self.loss_fn = F.huber_loss if config.huber_loss else F.mse_loss
+        self.max_grad_norm = config.max_grad_norm
         self.steps = 0
 
         # One draw from the agent's rng seeds both the weight initialisation and the buffer's sampling
@@ -111,9 +115,11 @@ class DQNSkill(Skill):
                 target_max = self.target_network(s_nxt).max(dim=1).values
                 td_target = r + self.gamma * target_max * (1 - term)
             q_sa = self.q_network(s).gather(1, a[:, None]).squeeze(1)
-            loss = F.mse_loss(q_sa, td_target)
+            loss = self.loss_fn(q_sa, td_target)
             self.optimizer.zero_grad()
             loss.backward()
+            if self.max_grad_norm is not None:
+                torch.nn.utils.clip_grad_norm_(self.q_network.parameters(), self.max_grad_norm)
             self.optimizer.step()
 
         if self.steps % self.target_network_frequency == 0:
