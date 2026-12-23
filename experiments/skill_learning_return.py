@@ -46,10 +46,10 @@ def sample_random_tasks(shapes, rng, n):
     return [{int(shapes.code[p, f]) for p, f in enumerate(rng.integers(shapes.k, size=shapes.m))} for _ in range(n)]
 
 
-def evaluate_task(agent, env, eval_env, random_task_rng, logger, episode, start_of_task, m, k, max_steps, seed):
+def evaluate_task(agent, env, eval_env, random_task_rng, logger, episode, start_of_task, m, k, max_steps, seed, cond):
     """Evaluate env's current task on eval_env (per_task/*); at the start of a task from the second on, also log it
-    as zero_shot/* and evaluate random tasks (random_task/*). Everything is logged at step `episode`, the number of
-    training episodes so far. Returns (mean return, mean steps to goal) on the current task."""
+    as zero_shot/* and evaluate random tasks under condition cond (random_task/*). Everything is logged at step
+    `episode`, the number of training episodes so far. Returns (mean return, mean steps to goal) on the current task."""
     while eval_env.task < env.task:  # same strategy order, so eval_env just catches up
         eval_env.next_task()
         eval_env.reset()
@@ -61,7 +61,7 @@ def evaluate_task(agent, env, eval_env, random_task_rng, logger, episode, start_
         logger.scalar("zero_shot/steps_to_goal", steps, episode)
         # its strategy only sets the initial task list, which is replaced; the env then plays the random tasks
         # in turn, RANDOM_TASK_EPISODES episodes each
-        random_env = make_multitask_shapes(strategy="sufficient", episodes_per_task=RANDOM_TASK_EPISODES,
+        random_env = make_multitask_shapes(strategy="sufficient", episodes_per_task=RANDOM_TASK_EPISODES, cond=cond,
                                            seed=seed, m=m, k=k, max_steps=max_steps)
         random_env.referents = sample_random_tasks(random_env.unwrapped, random_task_rng, RANDOM_TASKS)
         random_env.unwrapped.np_random = np.random.default_rng(random_task_rng.integers(2**63))
@@ -135,6 +135,9 @@ def main(argv=None):
     ap.add_argument("--k", type=int, default=8)
     ap.add_argument("--m", type=int, default=20)
     ap.add_argument("--max-steps", type=int, default=20, help="episode length")
+    ap.add_argument("--c", default="go-to",
+                    help="satisfaction condition of every task: a Shapes condition (go-to, pick-up), or random: one "
+                         "drawn for every new task (MultitaskShapes' cond)")
     ap.add_argument("--episodes-per-task", type=int, default=None, help="number of episodes each task is kept")
     ap.add_argument("--seed", type=int, default=0)
     # DQN skill parameters, named as in CleanRL's dqn.py; defaults from DQNConfig
@@ -149,22 +152,40 @@ def main(argv=None):
     ap.add_argument("--warmup-tasks", type=int, default=0,
                     help="task-conditional agents only: before learning, fill the replay buffer with the transitions of "
                          "episodes_per_task episodes of random play in each of the first N tasks (default: 0, none)")
+    ap.add_argument("--skill-init", default="fresh", choices=["fresh", "transfer"],
+                    help="multi-task agents only: how the skill for an utterance is initiated")
+    ap.add_argument("--weights", default=None,
+                    help="a multi-task agent's weights file")
     ap.add_argument("--evals-per-task", type=int, default=10,
                     help="about how many times each task is evaluated, its start and its end included")
     ap.add_argument("--dir", default=None,
                     help=f"name of a folder in experiments/results/{EXPERIMENT_NAME} to log the run in (default: none, "
                          f"the run goes in experiments/results/{EXPERIMENT_NAME}/runs)")
     args = ap.parse_args(argv)
+    
     if args.evals_per_task < 2:
         ap.error("--evals-per-task must be at least 2: the start and the end of each task")
+    if args.weights is not None:
+        # the stored agent, and its own values for the arguments that would have made one
+        agent = MultiTaskAgent.from_weights(args.weights, seed=args.seed)
+        args.agent = "symmetry-aware" if agent.property_domains else "multi-task"
+        for arg, field in [("learning_rate", "lr"), ("batch_size", "batch_size"), ("train_frequency", "train_frequency"),
+                           ("target_network_frequency", "target_network_frequency"), ("buffer_size", "buffer_size")]:
+            setattr(args, arg, getattr(agent.skill_config, field, None))
+    if args.skill_init != "fresh" and args.agent.startswith("task-conditional"):
+        ap.error("--skill-init is for multi-task agents: task-conditional agents have no skill library")
     if args.warmup_tasks < 0 or (args.warmup_tasks and not args.agent.startswith("task-conditional")):
         ap.error("--warmup-tasks must be 0 or more, and only task-conditional agents warm up")
 
-    # every parameter except evals_per_task (and warmup_tasks when 0, as in runs from before it existed)
+    # every parameter except evals_per_task and the weights file's path (warmup_tasks, c and skill_init only when not
+    # their defaults, as in runs from before they existed; weights as "loaded")
     run_name = (f"{args.agent}_{args.strategy}_k_{args.k}_m_{args.m}_max_steps_{args.max_steps}_seed_{args.seed}"
                 f"_lr_{args.learning_rate}_batch_{args.batch_size}"
                 f"_train_fr_{args.train_frequency}_target_fr_{args.target_network_frequency}_buffer_{args.buffer_size}"
                 + (f"_warmup_{args.warmup_tasks}" if args.warmup_tasks else "")
+                + (f"_c_{args.c}" if args.c != "go-to" else "")
+                + (f"_init_{args.skill_init}" if args.skill_init != "fresh" else "")
+                + ("_loaded" if args.weights is not None else "")
                 + "_" + datetime.now().strftime("%H_%M_%S_%f")[:-3])  # hh_mm_ss_ms
     vocab_size = args.m * args.k
 
@@ -173,18 +194,27 @@ def main(argv=None):
         episodes_per_task = max(1000, episodes_per_task)
     else:
         episodes_per_task = args.episodes_per_task
-    train_env = make_multitask_shapes(strategy=args.strategy, episodes_per_task=None, seed=args.seed, m=args.m, k=args.k, max_steps=args.max_steps)
+    train_env = make_multitask_shapes(strategy=args.strategy, episodes_per_task=None, cond=args.c, seed=args.seed, m=args.m, k=args.k, max_steps=args.max_steps)
+    if args.c not in {*train_env.unwrapped.conditions, "random"}:
+        ap.error(f"--c must be one of {', '.join(train_env.unwrapped.conditions)} or random, not {args.c}")
     if args.warmup_tasks > len(train_env.referents):
         ap.error(f"--warmup-tasks is at most the number of tasks, {len(train_env.referents)}")
+    if args.weights is not None and agent.observation_space["state"] != train_env.observation_space["state"]:
+        ap.error("--weights: the stored agent's states are not this environment's (another --m or --k)")
 
     # Every result goes to TensorBoard, against the number of training episodes played so far; the arguments are
     # logged there as a text table.
     logger = ExperimentLogger(EXPERIMENT_NAME if args.dir is None else f"{EXPERIMENT_NAME}/{args.dir}", run_name, args)
+    # multi-task agents only: their skill library with every skill's weights, rewritten at the end of every task
+    # (MultiTaskAgent.from_weights rebuilds the agent from it)
+    weights_path = logger.tb_dir / "weights.pt"
 
     rate = episodes_per_task * args.max_steps * 0.8
     epsilon = LinearScheduler(rate=rate, start=0.8, end=0.01)
 
-    if args.agent in {"symmetry-aware", "multi-task"}:
+    if args.weights is not None:
+        pass  # loaded above
+    elif args.agent in {"symmetry-aware", "multi-task"}:
         hidden_sizes = (spaces.flatdim(train_env.observation_space["state"]), spaces.flatdim(train_env.observation_space["state"]))
         skill_config = DQNConfig(hidden_sizes=hidden_sizes, lr=args.learning_rate, batch_size=args.batch_size,
                              train_frequency=args.train_frequency, target_network_frequency=args.target_network_frequency,
@@ -209,6 +239,15 @@ def main(argv=None):
 
     
     if isinstance(agent, MultiTaskAgent):
+        agent.condition_transfer = args.skill_init == "transfer"
+
+    if isinstance(agent, MultiTaskAgent) and agent.grounding_map is not None:
+        # a loaded agent that has grounded language: it needs no grounding phase, but its grounding must be this env's
+        if agent.grounding_map != train_env.export_meaning_ground_truth():
+            ap.error("--weights: the stored agent's grounding is not this environment's")
+        print(f"Loaded from {args.weights}: {sum(len(s) for s in agent.skill_library.values())} skills, "
+              f"grounding verified.")
+    elif isinstance(agent, MultiTaskAgent):
         # EXPLICIT GROUNDING PHASE ####################################################################################
         # MultiTask agents ground language explicitly, as defined in the paper.
         # TaskConditional agents ground language implicitly, with no separate grounding phase.
@@ -222,7 +261,7 @@ def main(argv=None):
     
 
     # LEARNING PHASE ##############################################################################################
-    train_env = make_multitask_shapes(strategy=args.strategy, episodes_per_task=episodes_per_task, seed=args.seed, m=args.m, k=args.k, max_steps=args.max_steps)
+    train_env = make_multitask_shapes(strategy=args.strategy, episodes_per_task=episodes_per_task, cond=args.c, seed=args.seed, m=args.m, k=args.k, max_steps=args.max_steps)
     n_tasks = len(train_env.referents)
     eval_interval = max(1, episodes_per_task // (args.evals_per_task - 1))
 
@@ -230,12 +269,12 @@ def main(argv=None):
                        ("setup/vocabulary_size", vocab_size), ("setup/eval_interval", eval_interval)]:
         logger.scalar(tag, value, 0)
 
-    eval_env = make_multitask_shapes(strategy=args.strategy, episodes_per_task=None, seed=args.seed, m=args.m, k=args.k, max_steps=args.max_steps)
+    eval_env = make_multitask_shapes(strategy=args.strategy, episodes_per_task=None, cond=args.c, seed=args.seed, m=args.m, k=args.k, max_steps=args.max_steps)
     eval_env.reset(seed=args.seed + 1)
     random_task_rng = np.random.default_rng((args.seed, 1))
     # what every evaluate_task call shares
     eval_setup = dict(agent=agent, env=train_env, eval_env=eval_env, random_task_rng=random_task_rng, logger=logger,
-                      m=args.m, k=args.k, max_steps=args.max_steps, seed=args.seed)
+                      m=args.m, k=args.k, max_steps=args.max_steps, seed=args.seed, cond=args.c)
 
     obs, _ = train_env.reset(seed=args.seed)
     task, episode, task_episode = train_env.task, 0, 0
@@ -253,6 +292,8 @@ def main(argv=None):
             if task_episode % eval_interval == 0 or task_episode == episodes_per_task:
                 # the task's last one is its end-of-task evaluation
                 end = evaluate_task(episode=episode, start_of_task=False, **eval_setup)
+            if task_episode == episodes_per_task and isinstance(agent, MultiTaskAgent):
+                agent.store_weights(weights_path)
 
             try:
                 obs, _ = train_env.reset()
@@ -268,7 +309,7 @@ def main(argv=None):
     train_env.close()
     eval_env.close()
     logger.close()
-    print(f"Logged to {logger.tb_dir}")
+    print(f"Logged to {logger.tb_dir}" + (", weights included" if isinstance(agent, MultiTaskAgent) else ""))
 
 
 
