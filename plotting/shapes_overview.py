@@ -12,7 +12,7 @@ b) The state of task 2 as the agent sees it: one box per factor X_j holding its 
    factors group them by what they describe (env.REF): each referent, drawn as in its grid with its index (the
    referent-indexing function) on it in white, and the agent. Under
    the state's outline, right-aligned with it and in its colour, the env's parameters: m properties, k feature
-   names per property, kappa distractors (referents besides the target).
+   names per property, kappa referents (the objects in the scene, the target included).
 c) Words and features: per property, its words (the vocabulary) beside their features (Shapes' code), a brace to
    the property's factor type (as in b) on their right. The target's rows have a grey band, and a legend under
    them gives the referring expression u (the target's words) and the property specification sigma (their
@@ -321,7 +321,7 @@ def panel_b(ax):
     brace_top = factor_y - text_extent(ax, factor_labels[0], fs)[2] - 0.2 * em
     brace_depth = 0.42 * em                              # as under the utterances
     icon_y = brace_top - brace_depth - 0.2 * em - icon_h / 2   # icons' centre line
-    params = rf"$m={len(STATE_PROPERTIES)}$, $k={K}$, $\kappa={len(LOCS) - 1}$"  # kappa: distractors
+    params = rf"$m={len(STATE_PROPERTIES)}$, $k={K}$, $\kappa={len(LOCS)}$"  # kappa: referents, target included
     params_gap = OUTLINE_PAD + 0.3 * em                  # from the state's extent: past the outline, then a gap
     top = row2 + type_up
     bottom = icon_y - icon_h / 2 - params_gap - text_extent(ax, params, fs)[1]  # the whole block, params included
