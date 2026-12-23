@@ -1,6 +1,7 @@
 from copy import deepcopy
 
 import numpy as np
+import torch
 from gymnasium import spaces
 
 from agent.utils import Scheduler, ExponentialScheduler
@@ -29,8 +30,7 @@ def intersective_grounding(dataset:list[tuple]) -> dict:
 
 class MultiTaskAgent:
     def __init__(self, action_space, ref, spec, gamma=0.9, epsilon=None, property_domains=None, seed=None,
-                 skill_config=TabularConfig(), observation_space=None):
-        """skill_config: the kind of skill to make and its parameters, a TabularConfig or a DQNConfig (agent/skills.py)."""
+                 skill_config=TabularConfig(), observation_space=None, condition_transfer=False):
         if not isinstance(skill_config, (TabularConfig, DQNConfig)):
             raise TypeError(f"skill_config must be a TabularConfig or a DQNConfig, got {type(skill_config).__name__}")
         if isinstance(skill_config, DQNConfig) and observation_space is None:
@@ -46,6 +46,10 @@ class MultiTaskAgent:
         self.spec = spec
         self.epsilon: Scheduler = epsilon if epsilon is not None else ExponentialScheduler(rate=0.999)
         self.gamma = gamma
+        # the parameters it was made with, which store_weights records (ref and spec as tables: _referent_tables)
+        self._params = dict(action_space=action_space, gamma=gamma, epsilon=deepcopy(self.epsilon),
+                            property_domains=property_domains, seed=seed, skill_config=skill_config,
+                            observation_space=observation_space)
 
         self.skill_library = {}
         
@@ -55,7 +59,12 @@ class MultiTaskAgent:
         self.grounding_map_inv: dict = None
         
         self.property_domains = property_domains
+        self.condition_transfer = condition_transfer
         self.greedy_mode = False
+
+    @property
+    def skill_config(self):
+        return self._skill_config
 
     def _observe_referents(self, obs) -> list:
         referents = set()
@@ -79,17 +88,30 @@ class MultiTaskAgent:
         return DQNSkill(n_actions=self.actions.n, gamma=self.gamma, rng=self.rng,
                         state_space=self.observation_space["state"], config=self._skill_config)
 
-    def _select_skill(self, c, u) -> tuple:
-        skills = self.skill_library.setdefault(c, {})
-        
+    def _find_skill(self, c, u):
+        """(skill, its utterance) the library has for utterance u under condition c, or None if it has none."""
+        skills = self.skill_library.get(c, {})
         if self.property_domains and self.grounding_map and skills:
-            # Symmetry-aware agent (Algorithm 2)
+            # Symmetry-aware agent (Algorithm 2): c's one skill, its states relabelled from u to its utterance
             u_found, skill = next(iter(skills.items()))
             return skill, u_found
-        
-        if u not in skills:
-            skills[u] = self._make_skill()
-        return skills[u], u
+        return (skills[u], u) if u in skills else None
+
+    def _select_skill(self, c, u) -> tuple:
+        found = self._find_skill(c, u)
+        if found is not None:
+            return found
+
+        skill, u_skill = self._make_skill(), u  # made even when it is then overwritten: the same rng draws either way
+        if self.condition_transfer:
+            for c_other in self.skill_library:
+                source = self._find_skill(c_other, u) if c_other != c else None
+                if source is not None:
+                    source_skill, u_skill = source
+                    skill.load_weights(source_skill.weights())
+                    break
+        self.skill_library.setdefault(c, {})[u_skill] = skill
+        return skill, u_skill
 
     def _update_hypothesis(self, candidates, u):
         if u in self.hypothesis_library:
@@ -205,6 +227,57 @@ class MultiTaskAgent:
     def set_grounding(self, grounding_map):
         self.grounding_map = grounding_map
         self.grounding_map_inv = {ftr: w for w, ftr in self.grounding_map.items()}
+
+    def _referent_tables(self) -> dict:
+            if self.observation_space is None:
+                raise ValueError("storing the agent needs its observation_space, to tabulate ref and spec")
+            n = self.observation_space["state"].shape[0]
+            ref = [self.ref(j) for j in range(n)]
+            spec = {e: tuple(int(j) for j in self.spec(e, s=np.arange(n))) for e in set(ref) - {None}}
+            return {"ref": ref, "spec": spec}
+
+    def _load(self, data):
+        stored_config = data["params"]["skill_config"]
+        if type(stored_config) is not type(self._skill_config):
+            raise ValueError(f"the stored skills are made from a {type(stored_config).__name__}, this agent's from a "
+                                f"{type(self._skill_config).__name__}")
+        self.skill_library = {}
+        
+        # in the stored order: symmetry-aware agents use the first
+        for c, skills in data["skill_library"].items():
+            self.skill_library[c] = {}
+            for u, weights in skills.items():
+                skill = self._make_skill()
+                skill.load_weights(weights)
+                self.skill_library[c][u] = skill
+
+        grounding = data["grounding"]
+        self.hypothesis_library, self.dataset = grounding["hypothesis_library"], grounding["dataset"]
+        if grounding["grounding_map"] is None:
+            self.grounding_map = self.grounding_map_inv = None
+        else:
+            self.set_grounding(grounding["grounding_map"])
+
+    def store_weights(self, path):
+        torch.save({"params": {**self._params, "condition_transfer": self.condition_transfer},
+                    **self._referent_tables(),
+                    "skill_library": {c: {u: skill.weights() for u, skill in skills.items()}
+                                      for c, skills in self.skill_library.items()},
+                    "grounding": {"hypothesis_library": self.hypothesis_library, "dataset": self.dataset,
+                                  "grounding_map": self.grounding_map}}, path)
+
+    def load_weights(self, path):
+        self._load(torch.load(path, weights_only=False))
+
+    @classmethod
+    def from_weights(cls, path, **overrides):
+        data = torch.load(path, weights_only=False)
+        ref_table, spec_factors = data["ref"], data["spec"]
+        params = {"ref": ref_table.__getitem__, "spec": lambda e, s: tuple(int(s[j]) for j in spec_factors[e]),
+                  **data["params"], **overrides}
+        agent = cls(**params)
+        agent._load(data)
+        return agent
 
 
 class MultiEnvAgent:

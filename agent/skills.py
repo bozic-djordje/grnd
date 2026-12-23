@@ -10,7 +10,8 @@ from agent.utils import ReplayBuffer, q_network
 
 
 class Skill(ABC):
-    """The learner of one skill. q(s): action values in state s; update(...): learn from one transition."""
+    """The learner of one skill. q(s): action values in state s; update(...): learn from one transition;
+    weights() / load_weights(w): what it has learned, as a picklable object, and back."""
 
     @abstractmethod
     def q(self, s):
@@ -18,6 +19,14 @@ class Skill(ABC):
 
     @abstractmethod
     def update(self, s, a, r, s_nxt, term):
+        ...
+
+    @abstractmethod
+    def weights(self):
+        ...
+
+    @abstractmethod
+    def load_weights(self, weights):
         ...
 
 
@@ -45,6 +54,14 @@ class TabularSkill(Skill):
         q_target = r + (1 - term) * self.gamma * np.max(self.q(s_nxt))
         q_s = self.q(s)
         q_s[a] += self.lr * (q_target - q_s[a])
+
+    def weights(self) -> dict:
+        """A copy of the Q-table: state (a tuple of ints) -> action values."""
+        return {tuple(map(int, s)): q.copy() for s, q in self.q_table.items()}
+
+    def load_weights(self, weights):
+        """Replaces the Q-table with (a copy of) a weights() one."""
+        self.q_table = {s: np.array(q, dtype=float) for s, q in weights.items()}
 
 
 @dataclass(frozen=True)
@@ -125,3 +142,16 @@ class DQNSkill(Skill):
         if self.steps % self.target_network_frequency == 0:
             for target_param, param in zip(self.target_network.parameters(), self.q_network.parameters()):
                 target_param.data.copy_(self.tau * param.data + (1.0 - self.tau) * target_param.data)
+
+    def weights(self) -> dict:
+        """A copy of the Q-network's parameters (its state_dict). The target network, the optimiser's state and the
+        replay buffer are not included."""
+        return {name: w.clone() for name, w in self.q_network.state_dict().items()}
+
+    def load_weights(self, weights):
+        """Sets the Q-network and the target network to a weights() state_dict, which must come from a network of
+        the same shape (DQNConfig.hidden_sizes and state_space). The optimiser's state, which belonged to the old
+        weights, is cleared; the replay buffer is kept."""
+        self.q_network.load_state_dict(weights)
+        self.target_network.load_state_dict(weights)
+        self.optimizer.state.clear()
